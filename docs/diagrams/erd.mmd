@@ -1,0 +1,143 @@
+erDiagram
+    dealerships ||--o{ business_hours : "has"
+    dealerships ||--o{ dealership_customers : "registers"
+    customers ||--o{ dealership_customers : "registered_at"
+    dealerships ||--o{ service_types : "offers"
+    dealerships ||--o{ technicians : "employs"
+    dealerships ||--o{ service_bays : "owns"
+    dealerships ||--o{ appointments : "hosts"
+
+    customers ||--o{ vehicles : "owns"
+    customers ||--o{ appointments : "books"
+
+    vehicles ||--o{ appointments : "serviced_in"
+    service_types ||--o{ appointments : "defines"
+    technicians ||--o{ appointments : "assigned_to"
+    service_bays ||--o{ appointments : "allocated_to"
+
+    technicians ||--o{ technician_qualifications : "holds"
+    qualifications ||--o{ technician_qualifications : "granted_to"
+
+    service_types ||--o{ service_required_qualifications : "requires"
+    qualifications ||--o{ service_required_qualifications : "required_by"
+
+    appointments ||--o{ appointment_audits : "records"
+
+    dealerships {
+        binary_16 id PK "UUIDv7"
+        varchar name
+        varchar timezone "IANA TZ"
+        boolean active
+        datetime_6 created_at
+        datetime_6 updated_at
+    }
+
+    business_hours {
+        binary_16 dealership_id PK,FK
+        tinyint day_of_week PK "1=Mon..7=Sun"
+        time open_time "Default 08:00"
+        time close_time "Default 20:00"
+        boolean closed
+    }
+
+    customers {
+        binary_16 id PK "UUIDv7"
+        varchar name
+        varchar email UK
+        varchar phone
+        datetime_6 created_at
+        datetime_6 updated_at
+    }
+
+    dealership_customers {
+        binary_16 dealership_id PK,FK
+        binary_16 customer_id PK,FK
+        datetime_6 created_at
+    }
+
+    vehicles {
+        binary_16 id PK "UUIDv7"
+        binary_16 customer_id FK
+        varchar registration_number UK
+        varchar vin
+        varchar make
+        varchar model
+        datetime_6 created_at
+        datetime_6 updated_at
+    }
+
+    service_types {
+        binary_16 id PK "UUIDv7"
+        binary_16 dealership_id FK
+        varchar name
+        varchar description
+        int duration_minutes
+        boolean active
+        datetime_6 created_at
+        datetime_6 updated_at
+    }
+
+    technicians {
+        binary_16 id PK "UUIDv7"
+        binary_16 dealership_id FK
+        varchar name
+        boolean active
+        datetime_6 created_at
+        datetime_6 updated_at
+    }
+
+    service_bays {
+        binary_16 id PK "UUIDv7"
+        binary_16 dealership_id FK
+        varchar name
+        boolean active
+        datetime_6 created_at
+        datetime_6 updated_at
+    }
+
+    qualifications {
+        bigint id PK "AUTO_INCREMENT"
+        varchar name UK
+        varchar description
+    }
+
+    technician_qualifications {
+        binary_16 technician_id PK,FK
+        bigint qualification_id PK,FK
+    }
+
+    service_required_qualifications {
+        binary_16 service_type_id PK,FK
+        bigint qualification_id PK,FK
+    }
+
+    appointments {
+        binary_16 id PK "UUIDv7"
+        binary_16 dealership_id FK
+        binary_16 customer_id FK
+        binary_16 vehicle_id FK
+        binary_16 service_type_id FK
+        binary_16 technician_id FK
+        binary_16 service_bay_id FK
+        varchar service_name_snapshot
+        varchar service_description_snapshot
+        int service_duration_minutes_snapshot
+        datetime_6 start_time "UTC"
+        datetime_6 end_time "UTC"
+        varchar status
+        datetime_6 created_at
+        datetime_6 updated_at
+        binary_16 created_by "Nullable"
+        binary_16 updated_by "Nullable"
+    }
+
+    appointment_audits {
+        binary_16 id PK "UUIDv7"
+        binary_16 appointment_id FK
+        varchar event_type
+        binary_16 actor_id "Nullable"
+        varchar actor_type
+        json old_values "Nullable"
+        json new_values "Nullable"
+        datetime_6 occurred_at "UTC"
+    }

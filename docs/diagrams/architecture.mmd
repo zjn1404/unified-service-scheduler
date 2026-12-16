@@ -1,0 +1,53 @@
+flowchart TB
+    Client["React Demo UI / Swagger / API Client"]
+    API["Spring Boot REST API (/api/v1)"]
+    Filter["Correlation ID & Request Logging Filter"]
+
+    subgraph App["Modular Monolith (Spring Boot / Java 21)"]
+        Appointment["Appointment Module<br/>(Lifecycle, Orchestration, Audit Coordination)"]
+        Scheduling["Scheduling Module<br/>(Availability, Allocation, Locking, Retries)"]
+        Technician["Technician Module<br/>(Technicians & Qualifications)"]
+        Bay["ServiceBay Module<br/>(Physical Workshop Bays)"]
+        Catalog["Service Catalog Module<br/>(Service Types & Duration)"]
+        Customer["Customer Module"]
+        Vehicle["Vehicle Module"]
+        Dealership["Dealership Module<br/>(Dealerships & Business Hours)"]
+        Common["Common Infrastructure<br/>(UUIDv7, Time, Error Handling, Actuator)"]
+    end
+
+    DB[("MySQL 8<br/>(Source of Truth, ACID, InnoDB Row Locks)")]
+
+    Client --> Filter
+    Filter --> API
+    API --> Appointment
+    API --> Scheduling
+    API --> Technician
+    API --> Bay
+    API --> Catalog
+    API --> Customer
+    API --> Vehicle
+    API --> Dealership
+
+    Appointment --> Scheduling
+    Appointment --> Customer
+    Appointment --> Vehicle
+    Appointment --> Dealership
+    Appointment --> Catalog
+
+    Scheduling --> Technician
+    Scheduling --> Bay
+    Scheduling --> Catalog
+    Scheduling --> Dealership
+    Scheduling --> Vehicle
+
+    Appointment --> Common
+    Scheduling --> Common
+
+    Appointment --> DB
+    Scheduling --> DB
+    Technician --> DB
+    Bay --> DB
+    Catalog --> DB
+    Customer --> DB
+    Vehicle --> DB
+    Dealership --> DB

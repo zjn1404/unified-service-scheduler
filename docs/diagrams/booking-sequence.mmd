@@ -1,0 +1,44 @@
+sequenceDiagram
+    autonumber
+    actor Client
+    participant API as AppointmentController
+    participant AppSvc as AppointmentService
+    participant Sched as SchedulingService
+    participant Attempt as BookingAttemptTx (TransactionTemplate)
+    participant DB as MySQL 8
+
+    Client->>API: POST /api/v1/appointments
+    API->>AppSvc: createAppointment(request)
+    AppSvc->>DB: Validate dealership, customer, dealership_customers, vehicle, serviceType
+    AppSvc->>Sched: allocateAndBook(validatedRequest)
+    Sched->>Sched: Compute endTime = startTime + serviceType.durationMinutes
+    Sched->>DB: Validate dealership business hours (08:00-20:00 in dealership timezone)
+    Sched->>DB: Find active qualified technicians (sorted by UUID)
+    Sched->>DB: Find active service bays (sorted by UUID)
+    Sched->>Sched: Build deterministic (ServiceBay, Technician) candidate pairs
+
+    loop Bounded candidate & deadlock retries
+        Sched->>Attempt: executeInNewTransaction(bayId, techId, vehicleId, interval, serviceSnapshot)
+        Attempt->>DB: SELECT ... FROM service_bays WHERE id = :bayId FOR UPDATE
+        Attempt->>DB: SELECT ... FROM technicians WHERE id = :techId FOR UPDATE
+        Attempt->>DB: Check overlapping active appointments (bay, tech, vehicle) via current/locking read
+        alt Conflict found on bay, tech, or vehicle
+            Attempt-->>DB: Rollback transaction
+            Attempt-->>Sched: CandidateUnavailable
+        else All resources free
+            Attempt->>DB: INSERT INTO appointments (UUIDv7, CONFIRMED, service_*_snapshot)
+            Attempt->>DB: INSERT INTO appointment_audits (APPOINTMENT_CREATED)
+            Attempt-->>DB: Commit transaction
+            Attempt-->>Sched: BookingSucceeded(appointment)
+        end
+    end
+
+    alt BookingSucceeded
+        Sched-->>AppSvc: AppointmentResponse
+        AppSvc-->>API: 201 Created
+        API-->>Client: 201 Created + Appointment JSON
+    else All candidates exhausted
+        Sched-->>AppSvc: ResourceConflictException
+        AppSvc-->>API: 409 Conflict
+        API-->>Client: 409 Conflict (ProblemDetail)
+    end
