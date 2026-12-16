@@ -32,7 +32,7 @@
 | **BR-07** | **Past-Time & Lead Time:** Reject appointments with `startTime <= Instant.now()`. No minimum booking lead time for MVP. | Confirmed |
 | **BR-08** | **Deterministic Candidate Selection:** Eligible active technicians and active service bays are sorted by UUID ascending and tried in deterministic order up to a bounded retry limit. | Confirmed |
 | **BR-09** | **Informational Availability:** `GET /availability` never reserves resources; `POST /appointments` always revalidates inside a locking transaction owned by `Scheduling`. | Confirmed |
-| **BR-10** | **Customer-Dealership Registration:** Customer must be registered with the target dealership in `dealership_customers` before booking there. | **Provisional Default (OQ-01)** |
+| **BR-10** | **Customer-Dealership Registration:** Customer must be registered with the target dealership in `dealership_customers` before booking there. | Confirmed |
 
 ---
 
@@ -61,7 +61,7 @@ Before acquiring resource locks, `POST /api/v1/appointments` validates:
 2. **Entity existence:** Dealership, customer, vehicle, and service type exist (`404 Not Found`).
 3. **Active flags:** Dealership is active and service type is active (`400 Bad Request` / `409 Conflict`).
 4. **Cross-entity consistency:**
-   - Customer is registered at the dealership in `dealership_customers` (`400 Bad Request` / `CUSTOMER_NOT_REGISTERED_AT_DEALERSHIP` — *provisional default OQ-01*).
+   - Customer is registered at the dealership in `dealership_customers` (`400 Bad Request` / `CUSTOMER_NOT_REGISTERED_AT_DEALERSHIP`).
    - `vehicle.customerId == customerId` (`400 Bad Request` / `VEHICLE_OWNERSHIP_MISMATCH`).
    - `serviceType.dealershipId == dealershipId` (`400 Bad Request` / `SERVICE_TYPE_DEALERSHIP_MISMATCH`).
 5. **Time & operating hours:** `startTime > now`, and `[localStart, localEnd)` fits within the dealership's `08:00–20:00` window (`400 Bad Request` / `PAST_APPOINTMENT_TIME` or `OUTSIDE_BUSINESS_HOURS`).

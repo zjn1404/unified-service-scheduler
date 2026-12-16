@@ -81,12 +81,8 @@ Automotive dealerships need a centralized system to replace manual vehicle servi
 
 ---
 
-## 6. Confirmed Decisions vs. Remaining Open Question
+## 6. Confirmed Baseline Decisions
 
-All previously raised questions (build tool, interchangeable bays, single `08:00–20:00` business-hour window, rejecting past appointments, zero minimum lead time, no auth for MVP, manual `NO_SHOW`, historical service snapshot, `dealership_customers` multi-dealership customer model, and `ServiceBay -> Technician -> Appointment` lock ordering) are **confirmed**.
-
-### Remaining Approval Item (1 Outstanding Question)
-
-| ID | Question | Impact | Recommended MVP Default | Status |
-|---|---|---|---|---|
-| **OQ-01** | **Can a customer book a service at any dealership, or only at dealerships where they are registered?** | Determines whether `POST /api/v1/appointments` and composite FKs require an active `(dealership_id, customer_id)` row in `dealership_customers`. | **Require registration:** A customer must be registered with the dealership (`dealership_customers`) before booking there, enforced in both validation and composite FK. | **Awaiting final confirmation** |
+All design and business decisions are **confirmed** as the agreed MVP baseline, including:
+- **Customer-Dealership Registration:** A customer can book a service **only** at a dealership where they are registered (`dealership_customers`), enforced in application validation and via composite FK `(dealership_id, customer_id)` on `appointments`.
+- **Other Confirmed Decisions:** Gradle build tool (Spring Boot 4.2.0, Java 21), interchangeable service bays (Option A), single `08:00–20:00` business-hour window, past-appointment rejection, zero minimum lead time, no authentication for MVP (MVP limitation), manual `NO_SHOW` without background jobs, historical service snapshot on appointments, `Scheduling` as sole reservation owner, and `ServiceBay -> Technician -> Appointment` lock ordering.

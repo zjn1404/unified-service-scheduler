@@ -41,9 +41,14 @@ Both resources must remain available throughout the entire service duration.
 
 ## 1.3 Out of Scope
 
+- Authentication and authorization (explicitly omitted for MVP; treated as an MVP limitation).
 - Payment processing.
 - SMS/email notifications.
 - Multi-dealership resource sharing.
+- Service bay compatibility or specialization rules (Option A: all active bays are interchangeable).
+- Split-shift business hours (single `08:00–20:00` window per day).
+- Automatic background schedulers/jobs (e.g., `NO_SHOW` is marked manually by staff).
+- Minimum booking lead time.
 - Technician payroll.
 - Technician leave and break management.
 - Dynamic service duration estimation.
@@ -62,11 +67,11 @@ A business location that offers vehicle maintenance services and owns its own se
 
 ## 2.2 Customer
 
-A person who owns a vehicle and requests a service appointment.
+A person who owns one or more vehicles and can be associated with multiple dealerships via `dealership_customers`.
 
 ## 2.3 Vehicle
 
-A vehicle registered under a customer and associated with a dealership.
+A vehicle registered under an owning customer.
 
 ## 2.4 ServiceType
 
@@ -90,7 +95,7 @@ A technician can hold multiple qualifications.
 
 A physical workshop station where a vehicle is serviced.
 
-A service bay is an exclusive resource: it cannot accommodate multiple overlapping appointments.
+A service bay is an exclusive, interchangeable resource (Option A): it cannot accommodate multiple overlapping appointments, and any active bay at a dealership can handle any service offered by that dealership.
 
 ## 2.7 Qualification
 
@@ -133,17 +138,18 @@ The backend determines:
 - Available service bay.
 
 Acceptance criteria:
-- Customer exists.
-- Vehicle belongs to the customer.
-- Vehicle belongs to the dealership.
+- Dealership exists and is active.
+- Customer exists and is registered with the dealership (`dealership_customers`).
+- Vehicle exists and belongs to the customer.
 - Service type belongs to the dealership and is active.
-- Requested time is valid.
-- Appointment fits within dealership operating hours.
+- Requested start time is in the future (past appointments are rejected; no minimum lead time for MVP).
+- Appointment fits within dealership operating hours (`08:00–20:00`).
 - Technician is active and qualified.
-- Service bay is active.
-- Both resources are available for the entire duration.
-- Appointment is persisted only when both resources are successfully reserved.
-- No overlapping active appointment can reserve the same resource.
+- Service bay is active (interchangeable).
+- Both resources and the vehicle are free for the entire duration.
+- Appointment persists a historical snapshot of service details and duration.
+- Appointment is persisted only when resources are successfully reserved.
+- No overlapping active appointment can reserve the same technician, service bay, or vehicle.
 
 ## FR-02: Check Availability
 
@@ -241,8 +247,8 @@ For the MVP:
 
 ## BR-04: Operating Hours
 
-- Each dealership defines operating hours per weekday.
-- An appointment must fit entirely within one operating window.
+- Each dealership defines one operating window per weekday: **08:00–20:00** (split shifts are out of scope).
+- An appointment must fit entirely within that single operating window.
 - The dealership timezone determines business-hour validation.
 - Technician-specific shifts and leave are out of scope.
 
@@ -256,13 +262,11 @@ For the MVP:
 | CANCELLED | No |
 | NO_SHOW | No |
 
-Permitted transitions must be enforced by the application.
-
-For example:
-- CONFIRMED → IN_PROGRESS.
+Permitted transitions must be enforced by the application:
+- CONFIRMED → IN_PROGRESS (manual staff action).
 - CONFIRMED → CANCELLED.
-- CONFIRMED → NO_SHOW.
-- IN_PROGRESS → COMPLETED.
+- CONFIRMED → NO_SHOW (manual staff action; no automatic scheduler/background job).
+- IN_PROGRESS → COMPLETED (manual staff action).
 
 ---
 
@@ -330,7 +334,7 @@ Modules:
 
 The application shares one MySQL database.
 
-The Scheduling module owns resource allocation and availability logic.
+The Scheduling module is the **sole owner** of resource allocation, availability, and overlap checks. Other modules must not implement their own reservation logic.
 
 The Appointment module owns appointment lifecycle and orchestration.
 
@@ -440,6 +444,7 @@ Java 21 requires an external UUIDv7 generator library.
 |---|---|
 | dealerships | UUIDv7 |
 | customers | UUIDv7 |
+| dealership_customers | dealership_id + customer_id |
 | vehicles | UUIDv7 |
 | technicians | UUIDv7 |
 | service_bays | UUIDv7 |
@@ -481,18 +486,22 @@ UUIDs are not authorization tokens. Access control must still validate entity ow
 
 ### customers
 - id BINARY(16) PK
-- dealership_id BINARY(16) FK
 - name
-- email
+- email UNIQUE
 - phone
 - created_at
 - updated_at
 
-### vehicles
-- id BINARY(16) PK
+### dealership_customers
 - dealership_id BINARY(16) FK
 - customer_id BINARY(16) FK
-- registration_number
+- created_at
+- PRIMARY KEY (dealership_id, customer_id)
+
+### vehicles
+- id BINARY(16) PK
+- customer_id BINARY(16) FK
+- registration_number UNIQUE
 - vin
 - make
 - model
@@ -503,6 +512,7 @@ UUIDs are not authorization tokens. Access control must still validate entity ow
 - id BINARY(16) PK
 - dealership_id BINARY(16) FK
 - name
+- description
 - duration_minutes
 - active
 - created_at
@@ -555,6 +565,9 @@ UUIDs are not authorization tokens. Access control must still validate entity ow
 - service_type_id BINARY(16) FK
 - technician_id BINARY(16) FK
 - service_bay_id BINARY(16) FK
+- service_name_snapshot
+- service_description_snapshot
+- service_duration_minutes_snapshot
 - start_time DATETIME(6)
 - end_time DATETIME(6)
 - status
@@ -562,6 +575,8 @@ UUIDs are not authorization tokens. Access control must still validate entity ow
 - updated_at
 - created_by NULLABLE
 - updated_by NULLABLE
+
+Enforce composite foreign keys on `appointments` for `(dealership_id, customer_id) -> dealership_customers`, `(vehicle_id, customer_id) -> vehicles`, `(service_type_id, dealership_id) -> service_types`, `(technician_id, dealership_id) -> technicians`, and `(service_bay_id, dealership_id) -> service_bays`.
 
 ### appointment_audits
 - id BINARY(16) PK
@@ -608,6 +623,14 @@ ON appointments (
 CREATE INDEX idx_appointment_bay_time
 ON appointments (
     service_bay_id,
+    status,
+    start_time,
+    end_time
+);
+
+CREATE INDEX idx_appointment_vehicle_time
+ON appointments (
+    vehicle_id,
     status,
     start_time,
     end_time
@@ -730,13 +753,20 @@ Parameters:
 
 Cancel an appointment and create an audit event.
 
+## PATCH /appointments/{id}/status
+
+Manually transition an appointment status (`IN_PROGRESS`, `COMPLETED`, `NO_SHOW`) and create a `STATUS_CHANGED` audit event.
+
 ## GET /appointments/{id}/history
 
 Retrieve chronological audit history.
 
 ## Supporting APIs
 
+- GET /dealerships
+- GET /dealerships/{id}/customers
 - GET /dealerships/{id}/service-types
+- GET /customers/{id}/vehicles
 - GET /dealerships/{id}/vehicles
 - GET /dealerships/{id}/technicians
 - GET /dealerships/{id}/service-bays
@@ -795,22 +825,23 @@ All booking and cancellation operations must follow the same resource-locking pr
 
 The resource row lock acts as the serialization point for competing bookings.
 
-Perform availability validation after acquiring locks using current/locking reads.
+Perform availability validation after acquiring locks using current/locking reads (`READ COMMITTED` or `REPEATABLE READ` with `FOR UPDATE`, verified against MySQL 8) so waiting transactions never rely on stale snapshots.
 
 Do not depend on locking an empty interval range to protect against new appointments. The resource row lock and consistent application protocol provide that protection.
 
 Use a separate transactional booking-attempt component or TransactionTemplate for bounded retries.
 
-## 10.4 Cancellation Concurrency
+## 10.4 Cancellation and Status-Change Concurrency
 
-Cancellation must:
-1. Lock the appointment row.
-2. Validate its current status.
-3. Lock ServiceBay.
-4. Lock Technician.
-5. Update appointment status.
-6. Insert audit event.
-7. Commit.
+Cancellation and other reservation-changing status updates must follow the exact same lock order:
+1. Unlocked initial read to identify `serviceBayId` and `technicianId`.
+2. Lock `ServiceBay`.
+3. Lock `Technician`.
+4. Lock `Appointment` (`FOR UPDATE`).
+5. Revalidate current status and resource assignments.
+6. Update appointment status.
+7. Insert audit event.
+8. Commit.
 
 This coordinates resource release with concurrent booking attempts.
 

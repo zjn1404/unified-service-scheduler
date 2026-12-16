@@ -53,7 +53,7 @@ To guarantee dealership, customer, vehicle, service, and resource consistency in
 - `customers` is global (a customer can associate with multiple dealerships via `dealership_customers`).
 - `vehicles` belongs to a `customer_id` (`UNIQUE KEY (id, customer_id)`).
 - `service_types`, `technicians`, and `service_bays` each carry `UNIQUE KEY (id, dealership_id)`.
-- `appointments` enforces composite FKs for `(vehicle_id, customer_id)`, `(service_type_id, dealership_id)`, `(technician_id, dealership_id)`, `(service_bay_id, dealership_id)`, and *(provisional default OQ-01)* `(dealership_id, customer_id) -> dealership_customers(dealership_id, customer_id)`.
+- `appointments` enforces composite FKs for `(vehicle_id, customer_id)`, `(service_type_id, dealership_id)`, `(technician_id, dealership_id)`, `(service_bay_id, dealership_id)`, and `(dealership_id, customer_id) -> dealership_customers(dealership_id, customer_id)`.
 
 ### Table Definitions (13 Tables)
 
@@ -74,7 +74,7 @@ To guarantee dealership, customer, vehicle, service, and resource consistency in
     - Scheduling & lifecycle: `start_time DATETIME(6) NOT NULL`, `end_time DATETIME(6) NOT NULL`, `status VARCHAR(24) NOT NULL`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`, `created_by BINARY(16) NULL`, `updated_by BINARY(16) NULL`.
     - `CHECK (start_time < end_time)` and `CHECK (service_duration_minutes_snapshot > 0)`.
     - Composite FKs:
-      - `(dealership_id, customer_id) -> dealership_customers(dealership_id, customer_id)` *(provisional default OQ-01)*
+      - `(dealership_id, customer_id) -> dealership_customers(dealership_id, customer_id)`
       - `(vehicle_id, customer_id) -> vehicles(id, customer_id)`
       - `(service_type_id, dealership_id) -> service_types(id, dealership_id)`
       - `(technician_id, dealership_id) -> technicians(id, dealership_id)`
