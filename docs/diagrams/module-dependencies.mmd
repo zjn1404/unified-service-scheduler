@@ -1,42 +1,15 @@
 flowchart LR
-    Appointment["appointment"]
-    Scheduling["scheduling"]
-    Technician["technician"]
-    ServiceBay["servicebay"]
-    Catalog["catalog"]
-    Customer["customer"]
-    Vehicle["vehicle"]
-    Dealership["dealership"]
+    Controller["controller"]
+    Service["service"]
+    Repository["repository"]
+    Entity["entity"]
+    DTO["dto"]
     Common["common"]
 
-    Appointment --> Scheduling
-    Appointment --> Customer
-    Appointment --> Vehicle
-    Appointment --> Dealership
-    Appointment --> Catalog
-    Appointment --> Common
-
-    Scheduling --> Technician
-    Scheduling --> ServiceBay
-    Scheduling --> Catalog
-    Scheduling --> Dealership
-    Scheduling --> Vehicle
-    Scheduling --> Common
-
-    Technician --> Dealership
-    Technician --> Common
-
-    ServiceBay --> Dealership
-    ServiceBay --> Common
-
-    Catalog --> Dealership
-    Catalog --> Common
-
-    Customer --> Dealership
-    Customer --> Common
-
-    Vehicle --> Customer
-    Vehicle --> Dealership
-    Vehicle --> Common
-
-    Dealership --> Common
+    Controller --> Service
+    Controller --> DTO
+    Service --> Repository
+    Service --> Entity
+    Service --> DTO
+    Service --> Common
+    Repository --> Entity

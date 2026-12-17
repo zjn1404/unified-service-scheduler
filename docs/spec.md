@@ -74,6 +74,7 @@ Before acquiring resource locks, `POST /api/v1/appointments` validates:
 All IDs in JSON are lowercase hyphenated UUID strings. Timestamps are ISO-8601 UTC (`Z`) or offset-aware. Never expose JPA entities.
 
 ### 5.1 `POST /api/v1/appointments`
+Requires `Idempotency-Key` header (backed by Redis, checked before processing; missing header returns `400 Bad Request`). Repeating the same key with the same payload returns the cached response from the previous request; reusing the same key with a different payload returns `409 Conflict` (`IDEMPOTENCY_KEY_MISMATCH`).
 **Request Body:**
 ```json
 {
@@ -115,10 +116,10 @@ All IDs in JSON are lowercase hyphenated UUID strings. Timestamps are ISO-8601 U
 - `GET /appointments` accepts `dealershipId` (required), `customerId` (optional), `date` (optional), `from` (optional), `to` (optional), `page`, `size`.
 
 ### 5.4 `PATCH /api/v1/appointments/{id}/cancel`
-Transitions `CONFIRMED -> CANCELLED`, releases resources, and records `APPOINTMENT_CANCELLED`. Returns `200`, `404`, or `409`.
+Requires `Idempotency-Key` header (backed by Redis). Idempotently transitions `CONFIRMED -> CANCELLED`, releases resources, and records `APPOINTMENT_CANCELLED`. Returns `200`, `400`, `404`, or `409`.
 
 ### 5.5 `PATCH /api/v1/appointments/{id}/status`
-Manual staff status transition endpoint for `IN_PROGRESS`, `COMPLETED`, and `NO_SHOW`.  
+Requires `Idempotency-Key` header (backed by Redis). Idempotent manual staff status transition endpoint for `IN_PROGRESS`, `COMPLETED`, and `NO_SHOW`.  
 **Request Body:** `{ "status": "NO_SHOW" }` (with optional `"reason"`).  
 **Responses:** `200 OK`, `400 Bad Request` (invalid status value or `CANCELLED` — use `/cancel`), `404 Not Found`, `409 Conflict` (disallowed transition).
 

@@ -12,22 +12,18 @@ The system is a single Spring Boot 4.2.0 (Java 21, Gradle) modular monolith back
 ### Java Package Structure
 ```text
 com.servicescheduler
-├── common/           # UUIDv7 generator, Clock/Time utils, ProblemDetail handler, CorrelationIdFilter, Actuator metrics
-├── dealership/       # Dealership, BusinessHours, DealershipCustomer entities/repositories, REST lookup
-├── customer/         # Customer entity, repository, REST lookup
-├── vehicle/          # Vehicle entity, repository, REST lookup
-├── catalog/          # ServiceType, Qualification, service_required_qualifications, REST lookup
-├── technician/       # Technician, technician_qualifications, eligible-technician queries, REST lookup
-├── servicebay/       # ServiceBay entity, repository, REST lookup
-├── scheduling/       # SOLE OWNER of availability, business-hour checks, candidate selection, locking & retries
-└── appointment/      # Appointment & AppointmentAudit entities, lifecycle state machine, orchestration, REST endpoints
+├── controller/       # Thin REST controllers (/api/v1/**), zero business logic
+├── service/          # Business logic, validation, SchedulingService (sole reservation owner), BookingAttemptTx, LookupService
+├── repository/       # Pure Spring Data JPA repositories (DB interaction only)
+├── entity/           # JPA entities and domain enums (AppointmentStatus, AuditEventType, ActorType)
+├── dto/              # Request/Response DTO records (never expose JPA entities)
+└── common/           # UUIDv7 generator, Clock config, CORS config, CorrelationIdFilter, ProblemDetail handler
 ```
 
-### Module Dependency Rules
-- **`scheduling` is the sole owner** of reservation allocation, pessimistic resource locking, and interval-overlap checks. No other module may implement its own reservation or overlap logic.
-- `appointment` orchestrates lifecycle mutations (create, cancel, manual status transitions) and coordinates `scheduling` + `appointment_audits`.
-- Leaf domain modules must **not** depend on `appointment` or `scheduling`.
-- All API controllers return DTOs; JPA entities never cross the controller boundary.
+### Layer & Ownership Rules
+- **Strict Layering (`controller -> service -> repository`):** Controllers only bind/validate HTTP inputs and delegate to `service/`; `repository/` only interacts with MySQL.
+- **`SchedulingService` & `BookingAttemptTx` are the sole owners** of reservation allocation, pessimistic resource locking, and interval-overlap checks.
+- All API controllers return DTOs from `dto/`; JPA entities in `entity/` never cross the controller boundary.
 
 ---
 
