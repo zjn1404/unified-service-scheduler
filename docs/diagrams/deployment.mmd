@@ -1,0 +1,15 @@
+flowchart LR
+    User["Browser / API Client"]
+
+    subgraph LocalHost["Local Host / Docker Compose"]
+        Frontend["React + Vite Demo UI<br/>(:5173)"]
+        Backend["Spring Boot Backend<br/>Java 21 (:8080)"]
+        MySQL[("MySQL 8.4<br/>(:3306)<br/>Business Records & Locks")]
+        Redis[("Redis 7<br/>(:6379)<br/>Idempotency-Key Store")]
+    end
+
+    User --> Frontend
+    User --> Backend
+    Frontend -->|"/api/v1 proxy"| Backend
+    Backend -->|"JDBC + Flyway + FOR UPDATE"| MySQL
+    Backend -->|"SET NX (IN_PROGRESS / COMPLETED)"| Redis
