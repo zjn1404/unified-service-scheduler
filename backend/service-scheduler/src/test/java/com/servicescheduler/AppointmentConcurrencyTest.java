@@ -8,6 +8,7 @@ import com.servicescheduler.service.AppointmentAuditService;
 import com.servicescheduler.service.AppointmentService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.Instant;
@@ -35,12 +36,17 @@ class AppointmentConcurrencyTest extends AbstractMySqlIntegrationTest {
     private static final UUID OIL_CHANGE = UUID.fromString("019b0000-0004-7000-8000-000000000001");
     private static final UUID TIRE_REPLACEMENT = UUID.fromString("019b0000-0004-7000-8000-000000000003");
     private static final UUID ENGINE_REPAIR = UUID.fromString("019b0000-0004-7000-8000-000000000004");
+    private static final UUID BAY_2 = UUID.fromString("019b0000-0006-7000-8000-000000000002");
+    private static final UUID BAY_3 = UUID.fromString("019b0000-0006-7000-8000-000000000003");
 
     @Autowired
     private AppointmentService appointmentService;
 
     @Autowired
     private AppointmentRepository appointmentRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoSpyBean
     private AppointmentAuditService auditService;
@@ -59,13 +65,51 @@ class AppointmentConcurrencyTest extends AbstractMySqlIntegrationTest {
     }
 
     @Test
-    void test2And4_alternativeResources_bothSucceedWithDistinctTechAndBay() throws Exception {
+    void test2_sameServiceBayOverlappingRequests_onlyOneSucceeds() throws Exception {
+        // Deactivate Bay 2 and Bay 3 so only Bay 1 is active, while 2 technicians (John & Sarah) are eligible for Oil Change
+        setBaysActive(false, BAY_2, BAY_3);
+        try {
+            Instant start = Instant.parse("2027-02-01T05:00:00Z");
+            List<Outcome> outcomes = runConcurrently(
+                    () -> appointmentService.createAppointment(
+                            new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start), null, "c-t2-onlybay-a"),
+                    () -> appointmentService.createAppointment(
+                            new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, BOB_CUSTOMER, BOB_VEHICLE, OIL_CHANGE, start), null, "c-t2-onlybay-b")
+            );
+            assertThat(outcomes.stream().filter(Outcome::succeeded)).hasSize(1);
+            assertThat(outcomes.stream().filter(o -> o.error instanceof ResourceConflictException)).hasSize(1);
+        } finally {
+            setBaysActive(true, BAY_2, BAY_3);
+        }
+    }
+
+    @Test
+    void test3_sameTechnicianAndBay_onlyOneSucceeds() throws Exception {
+        // Only Bay 1 active and only John qualified for Tire Replacement
+        setBaysActive(false, BAY_2, BAY_3);
+        try {
+            Instant start = Instant.parse("2027-02-01T07:00:00Z");
+            List<Outcome> outcomes = runConcurrently(
+                    () -> appointmentService.createAppointment(
+                            new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, TIRE_REPLACEMENT, start), null, "c-t3-a"),
+                    () -> appointmentService.createAppointment(
+                            new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, BOB_CUSTOMER, BOB_VEHICLE, TIRE_REPLACEMENT, start), null, "c-t3-b")
+            );
+            assertThat(outcomes.stream().filter(Outcome::succeeded)).hasSize(1);
+            assertThat(outcomes.stream().filter(o -> o.error instanceof ResourceConflictException)).hasSize(1);
+        } finally {
+            setBaysActive(true, BAY_2, BAY_3);
+        }
+    }
+
+    @Test
+    void test4_alternativeResources_bothSucceedWithDistinctTechAndBay() throws Exception {
         Instant start = Instant.parse("2027-02-02T02:00:00Z");
         List<Outcome> outcomes = runConcurrently(
                 () -> appointmentService.createAppointment(
-                        new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start), null, "c-t2-a"),
+                        new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start), null, "c-t4-a"),
                 () -> appointmentService.createAppointment(
-                        new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, BOB_CUSTOMER, BOB_VEHICLE, OIL_CHANGE, start), null, "c-t2-b")
+                        new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, BOB_CUSTOMER, BOB_VEHICLE, OIL_CHANGE, start), null, "c-t4-b")
         );
         assertThat(outcomes.stream().filter(Outcome::succeeded)).hasSize(2);
         AppointmentResponse first = outcomes.get(0).response;
@@ -112,6 +156,41 @@ class AppointmentConcurrencyTest extends AbstractMySqlIntegrationTest {
                 .isInstanceOf(RuntimeException.class);
 
         assertThat(appointmentRepository.count()).isEqualTo(beforeCount);
+    }
+
+    @Test
+    void test8_sameVehicleDifferentTechniciansAndBays_onlyOneSucceeds() throws Exception {
+        // Alice's vehicle booked simultaneously twice for Oil Change (2 techs & 3 bays available)
+        Instant start = Instant.parse("2027-02-06T02:00:00Z");
+        List<Outcome> outcomes = runConcurrently(
+                () -> appointmentService.createAppointment(
+                        new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start), null, "c-t8-a"),
+                () -> appointmentService.createAppointment(
+                        new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start), null, "c-t8-b")
+        );
+        assertThat(outcomes.stream().filter(Outcome::succeeded)).hasSize(1);
+        assertThat(outcomes.stream().filter(o -> o.error instanceof ResourceConflictException)).hasSize(1);
+    }
+
+    @Test
+    void test9_simultaneousSameIdempotencyKey_executesOnceAndReturnsSameAppointment() throws Exception {
+        Instant start = Instant.parse("2027-02-08T02:00:00Z"); // Monday 09:00+07:00
+        CreateAppointmentRequest req = new CreateAppointmentRequest(
+                DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start);
+        List<Outcome> outcomes = runConcurrently(
+                () -> appointmentService.createAppointment(req, null, "c-t9-shared-key"),
+                () -> appointmentService.createAppointment(req, null, "c-t9-shared-key")
+        );
+        assertThat(outcomes.stream().filter(Outcome::succeeded)).hasSize(2);
+        assertThat(outcomes.get(0).response.id()).isEqualTo(outcomes.get(1).response.id());
+    }
+
+    private void setBaysActive(boolean active, UUID... bayIds) {
+        for (UUID id : bayIds) {
+            jdbcTemplate.update(
+                    "UPDATE service_bays SET active = ? WHERE id = UNHEX(REPLACE(?, '-', ''))",
+                    active, id.toString());
+        }
     }
 
     private List<Outcome> runConcurrently(Callable<AppointmentResponse> task1, Callable<AppointmentResponse> task2)

@@ -9,9 +9,11 @@ import com.servicescheduler.entity.AppointmentStatus;
 import com.servicescheduler.entity.AuditEventType;
 import com.servicescheduler.entity.ServiceBay;
 import com.servicescheduler.entity.Technician;
+import com.servicescheduler.entity.Vehicle;
 import com.servicescheduler.repository.AppointmentRepository;
 import com.servicescheduler.repository.ServiceBayRepository;
 import com.servicescheduler.repository.TechnicianRepository;
+import com.servicescheduler.repository.VehicleRepository;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -23,7 +25,7 @@ import java.util.UUID;
 
 /**
  * Executes individual locking transaction attempts using READ_COMMITTED and PROPAGATION_REQUIRES_NEW.
- * Always acquires locks in strict order: ServiceBay -> Technician -> Appointment.
+ * Always acquires locks in strict order: ServiceBay -> Technician -> Vehicle -> Appointment.
  */
 @Component
 public class BookingAttemptTx {
@@ -31,6 +33,7 @@ public class BookingAttemptTx {
     private final TransactionTemplate txTemplate;
     private final ServiceBayRepository serviceBayRepository;
     private final TechnicianRepository technicianRepository;
+    private final VehicleRepository vehicleRepository;
     private final AppointmentRepository appointmentRepository;
     private final AppointmentAuditService auditService;
     private final UuidGenerator uuidGenerator;
@@ -40,6 +43,7 @@ public class BookingAttemptTx {
             PlatformTransactionManager transactionManager,
             ServiceBayRepository serviceBayRepository,
             TechnicianRepository technicianRepository,
+            VehicleRepository vehicleRepository,
             AppointmentRepository appointmentRepository,
             AppointmentAuditService auditService,
             UuidGenerator uuidGenerator,
@@ -49,6 +53,7 @@ public class BookingAttemptTx {
         this.txTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.serviceBayRepository = serviceBayRepository;
         this.technicianRepository = technicianRepository;
+        this.vehicleRepository = vehicleRepository;
         this.appointmentRepository = appointmentRepository;
         this.auditService = auditService;
         this.uuidGenerator = uuidGenerator;
@@ -71,7 +76,14 @@ public class BookingAttemptTx {
                 return BookingAttemptResult.resourceUnavailable();
             }
 
-            // 3. Fresh overlap checks under READ_COMMITTED after acquiring resource locks
+            // 3. Lock Vehicle
+            Vehicle vehicle = vehicleRepository.findByIdForUpdate(cmd.vehicleId()).orElse(null);
+            if (vehicle == null) {
+                status.setRollbackOnly();
+                return BookingAttemptResult.vehicleConflict();
+            }
+
+            // 4. Fresh overlap checks under READ_COMMITTED after acquiring all resource locks
             if (appointmentRepository.existsOverlappingForVehicle(cmd.vehicleId(), cmd.startTime(), cmd.endTime())) {
                 status.setRollbackOnly();
                 return BookingAttemptResult.vehicleConflict();
@@ -114,26 +126,31 @@ public class BookingAttemptTx {
             UUID appointmentId,
             UUID expectedBayId,
             UUID expectedTechId,
+            UUID expectedVehicleId,
             AppointmentStatus targetStatus,
             AuditEventType eventType,
             String reason,
             UUID actorId,
             ActorType actorType) {
         return txTemplate.execute(status -> {
-            // Strict global lock order: ServiceBay -> Technician -> Appointment
+            // Strict global lock order: ServiceBay -> Technician -> Vehicle -> Appointment
             serviceBayRepository.findByIdForUpdate(expectedBayId)
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "SERVICE_BAY_NOT_FOUND", "ServiceBay not found: " + expectedBayId));
             technicianRepository.findByIdForUpdate(expectedTechId)
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "TECHNICIAN_NOT_FOUND", "Technician not found: " + expectedTechId));
+            vehicleRepository.findByIdForUpdate(expectedVehicleId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "VEHICLE_NOT_FOUND", "Vehicle not found: " + expectedVehicleId));
 
             Appointment appointment = appointmentRepository.findByIdForUpdate(appointmentId)
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "APPOINTMENT_NOT_FOUND", "Appointment not found: " + appointmentId));
 
             if (!appointment.getServiceBayId().equals(expectedBayId)
-                    || !appointment.getTechnicianId().equals(expectedTechId)) {
+                    || !appointment.getTechnicianId().equals(expectedTechId)
+                    || !appointment.getVehicleId().equals(expectedVehicleId)) {
                 status.setRollbackOnly();
                 return StatusTransitionResult.ofRetryNeeded();
             }

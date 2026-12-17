@@ -51,7 +51,7 @@ class BusinessHoursValidatorTest {
         when(hours.isClosed()).thenReturn(false);
         when(hours.getOpenTime()).thenReturn(LocalTime.of(8, 0));
         when(hours.getCloseTime()).thenReturn(LocalTime.of(20, 0));
-        when(businessHoursRepository.findByIdDealershipIdAndIdDayOfWeek(dealershipId, (byte) 1))
+        when(businessHoursRepository.findById(new BusinessHours.BusinessHoursId(dealershipId, (byte) 1)))
                 .thenReturn(Optional.of(hours));
 
         Instant start = Instant.parse("2026-12-21T12:00:00Z");
@@ -66,7 +66,7 @@ class BusinessHoursValidatorTest {
         when(hours.isClosed()).thenReturn(false);
         when(hours.getOpenTime()).thenReturn(LocalTime.of(8, 0));
         when(hours.getCloseTime()).thenReturn(LocalTime.of(20, 0));
-        when(businessHoursRepository.findByIdDealershipIdAndIdDayOfWeek(dealershipId, (byte) 1))
+        when(businessHoursRepository.findById(new BusinessHours.BusinessHoursId(dealershipId, (byte) 1)))
                 .thenReturn(Optional.of(hours));
 
         Instant start = Instant.parse("2026-12-21T12:30:00Z");

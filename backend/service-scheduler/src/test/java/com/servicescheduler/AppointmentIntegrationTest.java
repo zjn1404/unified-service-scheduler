@@ -53,6 +53,13 @@ class AppointmentIntegrationTest extends AbstractMySqlIntegrationTest {
                 null, "idem-key-1");
         assertThat(retried.id()).isEqualTo(created.id());
 
+        // Same key with different payload throws IDEMPOTENCY_KEY_MISMATCH
+        assertThatThrownBy(() -> appointmentService.createAppointment(
+                new CreateAppointmentRequest(DOWNTOWN_DEALERSHIP, ALICE_CUSTOMER, ALICE_VEHICLE, OIL_CHANGE, start.plusSeconds(3600)),
+                null, "idem-key-1"))
+                .isInstanceOf(ResourceConflictException.class)
+                .hasMessageContaining("different request payload");
+
         assertThat(created.status()).isEqualTo(AppointmentStatus.CONFIRMED);
         assertThat(created.serviceSnapshot().name()).isEqualTo("Oil Change");
         assertThat(created.serviceSnapshot().durationMinutes()).isEqualTo(60);

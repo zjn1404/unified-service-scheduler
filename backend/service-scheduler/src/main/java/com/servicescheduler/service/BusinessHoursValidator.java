@@ -37,7 +37,8 @@ public class BusinessHoursValidator {
         }
 
         byte dayOfWeek = (byte) localStart.getDayOfWeek().getValue();
-        BusinessHours hours = businessHoursRepository.findByIdDealershipIdAndIdDayOfWeek(dealershipId, dayOfWeek)
+        BusinessHours hours = businessHoursRepository
+                .findById(new BusinessHours.BusinessHoursId(dealershipId, dayOfWeek))
                 .orElse(null);
 
         if (hours == null || hours.isClosed() || hours.getOpenTime() == null || hours.getCloseTime() == null) {

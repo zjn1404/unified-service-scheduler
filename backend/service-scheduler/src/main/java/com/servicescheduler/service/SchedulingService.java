@@ -151,6 +151,7 @@ public class SchedulingService {
                         appointmentId,
                         snapshot.getServiceBayId(),
                         snapshot.getTechnicianId(),
+                        snapshot.getVehicleId(),
                         targetStatus,
                         eventType,
                         reason,

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.servicescheduler.entity.AppointmentStatusTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-17T16:25:57.502Z" hostname="DESKTOP-5OHB2AS" time="0.084">
+<testsuite name="com.servicescheduler.entity.AppointmentStatusTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-17T17:08:15.885Z" hostname="DESKTOP-5OHB2AS" time="0.001">
   <properties/>
-  <testcase name="terminalStatusesDisallowAllTransitions()" classname="com.servicescheduler.entity.AppointmentStatusTest" time="0.064"/>
-  <testcase name="inProgressTransitions()" classname="com.servicescheduler.entity.AppointmentStatusTest" time="0.004"/>
+  <testcase name="terminalStatusesDisallowAllTransitions()" classname="com.servicescheduler.entity.AppointmentStatusTest" time="0.0"/>
+  <testcase name="inProgressTransitions()" classname="com.servicescheduler.entity.AppointmentStatusTest" time="0.0"/>
   <testcase name="confirmedTransitions()" classname="com.servicescheduler.entity.AppointmentStatusTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
