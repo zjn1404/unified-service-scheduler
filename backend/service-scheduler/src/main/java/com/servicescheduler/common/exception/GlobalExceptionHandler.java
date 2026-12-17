@@ -26,6 +26,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ProblemDetail handleBusinessException(BusinessException ex, HttpServletRequest request) {
+        log.warn("Business exception code={} status={} path={} message={}",
+                ex.getCode(), ex.getStatus().value(), request.getRequestURI(), ex.getMessage());
         return buildProblem(ex.getStatus(), ex.getCode(), ex.getMessage(), request, null);
     }
 
@@ -34,6 +36,7 @@ public class GlobalExceptionHandler {
         List<Map<String, String>> fieldErrors = ex.getBindingResult().getFieldErrors().stream()
                 .map(this::toFieldError)
                 .toList();
+        log.warn("Validation failed path={} fieldErrors={}", request.getRequestURI(), fieldErrors.size());
         return buildProblem(
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_ERROR",
@@ -50,6 +53,7 @@ public class GlobalExceptionHandler {
             HttpMessageNotReadableException.class
     })
     public ProblemDetail handleBadRequest(Exception ex, HttpServletRequest request) {
+        log.warn("Invalid request path={} reason={}", request.getRequestURI(), ex.getMessage());
         return buildProblem(
                 HttpStatus.BAD_REQUEST,
                 "INVALID_REQUEST",

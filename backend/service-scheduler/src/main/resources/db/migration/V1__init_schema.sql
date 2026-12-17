@@ -1,4 +1,4 @@
-CREATE TABLE dealerships (
+CREATE TABLE IF NOT EXISTS dealerships (
     id BINARY(16) NOT NULL,
     name VARCHAR(150) NOT NULL,
     timezone VARCHAR(64) NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE dealerships (
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE business_hours (
+CREATE TABLE IF NOT EXISTS business_hours (
     dealership_id BINARY(16) NOT NULL,
     day_of_week TINYINT NOT NULL,
     open_time TIME NULL DEFAULT '08:00:00',
@@ -23,7 +23,7 @@ CREATE TABLE business_hours (
         CHECK (closed = TRUE OR (open_time IS NOT NULL AND close_time IS NOT NULL AND open_time < close_time))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE customers (
+CREATE TABLE IF NOT EXISTS customers (
     id BINARY(16) NOT NULL,
     name VARCHAR(150) NOT NULL,
     email VARCHAR(255) NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE customers (
     UNIQUE KEY uk_customers_email (email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE dealership_customers (
+CREATE TABLE IF NOT EXISTS dealership_customers (
     dealership_id BINARY(16) NOT NULL,
     customer_id BINARY(16) NOT NULL,
     created_at DATETIME(6) NOT NULL,
@@ -46,7 +46,7 @@ CREATE TABLE dealership_customers (
         FOREIGN KEY (customer_id) REFERENCES customers (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE vehicles (
+CREATE TABLE IF NOT EXISTS vehicles (
     id BINARY(16) NOT NULL,
     customer_id BINARY(16) NOT NULL,
     registration_number VARCHAR(32) NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE vehicles (
         FOREIGN KEY (customer_id) REFERENCES customers (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE service_types (
+CREATE TABLE IF NOT EXISTS service_types (
     id BINARY(16) NOT NULL,
     dealership_id BINARY(16) NOT NULL,
     name VARCHAR(120) NOT NULL,
@@ -80,7 +80,7 @@ CREATE TABLE service_types (
         CHECK (duration_minutes > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE technicians (
+CREATE TABLE IF NOT EXISTS technicians (
     id BINARY(16) NOT NULL,
     dealership_id BINARY(16) NOT NULL,
     name VARCHAR(150) NOT NULL,
@@ -93,7 +93,7 @@ CREATE TABLE technicians (
         FOREIGN KEY (dealership_id) REFERENCES dealerships (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE service_bays (
+CREATE TABLE IF NOT EXISTS service_bays (
     id BINARY(16) NOT NULL,
     dealership_id BINARY(16) NOT NULL,
     name VARCHAR(100) NOT NULL,
@@ -107,7 +107,7 @@ CREATE TABLE service_bays (
         FOREIGN KEY (dealership_id) REFERENCES dealerships (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE qualifications (
+CREATE TABLE IF NOT EXISTS qualifications (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(100) NOT NULL,
     description VARCHAR(255) NULL,
@@ -115,7 +115,7 @@ CREATE TABLE qualifications (
     UNIQUE KEY uk_qualifications_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE technician_qualifications (
+CREATE TABLE IF NOT EXISTS technician_qualifications (
     technician_id BINARY(16) NOT NULL,
     qualification_id BIGINT NOT NULL,
     PRIMARY KEY (technician_id, qualification_id),
@@ -125,7 +125,7 @@ CREATE TABLE technician_qualifications (
         FOREIGN KEY (qualification_id) REFERENCES qualifications (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE service_required_qualifications (
+CREATE TABLE IF NOT EXISTS service_required_qualifications (
     service_type_id BINARY(16) NOT NULL,
     qualification_id BIGINT NOT NULL,
     PRIMARY KEY (service_type_id, qualification_id),
@@ -135,7 +135,7 @@ CREATE TABLE service_required_qualifications (
         FOREIGN KEY (qualification_id) REFERENCES qualifications (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE appointments (
+CREATE TABLE IF NOT EXISTS appointments (
     id BINARY(16) NOT NULL,
     dealership_id BINARY(16) NOT NULL,
     customer_id BINARY(16) NOT NULL,
@@ -175,7 +175,7 @@ CREATE TABLE appointments (
         FOREIGN KEY (service_bay_id, dealership_id) REFERENCES service_bays (id, dealership_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE appointment_audits (
+CREATE TABLE IF NOT EXISTS appointment_audits (
     id BINARY(16) NOT NULL,
     appointment_id BINARY(16) NOT NULL,
     event_type VARCHAR(32) NOT NULL,

@@ -11,9 +11,10 @@ const STATUS_COLORS = {
 };
 
 async function apiFetch(path, options = {}) {
+  const { headers, ...rest } = options;
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options
+    ...rest,
+    headers: { 'Content-Type': 'application/json', ...(headers || {}) }
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;

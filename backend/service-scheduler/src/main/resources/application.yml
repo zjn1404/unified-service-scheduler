@@ -36,5 +36,11 @@ management:
       show-details: when_authorized
 
 logging:
+  level:
+    root: INFO
+    com.servicescheduler: INFO
+    org.springframework.web: WARN
+    org.hibernate.SQL: WARN
+    org.hibernate.orm.jdbc.bind: ERROR
   pattern:
     console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-none}] %logger{36} - %msg%n"
