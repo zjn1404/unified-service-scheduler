@@ -28,7 +28,7 @@ Automotive dealerships need a centralized system to replace manual vehicle servi
 | **System** | Performs automated resource allocation, operating-hour checks, and audit event recording. | Internal actor. |
 
 ### Confirmed MVP Scope
-- Single modular-monolith Spring Boot application backed by one MySQL 8 database.
+- Single layered Spring Boot monolith (`controller -> service -> repository`, `entity`, `dto`, `common`) backed by one MySQL 8 database (source of truth for business records) and Redis 7 (atomic `Idempotency-Key` store for write APIs).
 - Global `customers` and owner-linked `vehicles`, with many-to-many dealership registration via `dealership_customers`.
 - Dealership-scoped `business_hours` (one operating window per day: **08:00–20:00**; split shifts out of scope), `service_types`, `technicians`, `service_bays` (Option A: interchangeable, no bay compatibility rules), and global `qualifications`.
 - Appointment creation (`POST /api/v1/appointments`), availability check (`GET /api/v1/availability`), retrieval/listing (`GET /api/v1/appointments`, `GET /api/v1/appointments/{id}`), cancellation (`PATCH /api/v1/appointments/{id}/cancel`), manual status updates (`PATCH /api/v1/appointments/{id}/status` for `IN_PROGRESS`, `COMPLETED`, `NO_SHOW`), and audit history (`GET /api/v1/appointments/{id}/history`).
@@ -44,7 +44,7 @@ Automotive dealerships need a centralized system to replace manual vehicle servi
 - Automatic background schedulers/jobs (e.g., auto-`NO_SHOW` is out of scope; staff mark `NO_SHOW` manually).
 - Minimum booking lead time (none for MVP).
 - Technician payroll, shift schedules, leave, and breaks.
-- Microservices, distributed transactions, Kafka, and Redis caching.
+- Microservices, distributed transactions, Kafka, and Redis availability/entity caching. *(Note: Redis is used exclusively for atomic write-API `Idempotency-Key` enforcement, not as a business-data cache.)*
 
 ---
 
@@ -66,7 +66,7 @@ Automotive dealerships need a centralized system to replace manual vehicle servi
 ## 4. Non-Functional Requirements
 
 - **NFR-01 Correctness:** Zero double bookings for technicians, service bays, or vehicles; strict qualification matching; atomic appointment + audit persistence; composite FK enforcement of dealership, customer-dealership, vehicle-owner, service, and resource consistency; immutable historical service snapshot on appointments.
-- **NFR-02 Concurrency:** Concurrent reservation-changing operations must acquire locks in order **`ServiceBay -> Technician -> Appointment`** and perform fresh/locking overlap reads after acquiring locks. Concurrent tests must run against real MySQL 8.
+- **NFR-02 Concurrency:** Concurrent reservation-changing operations must acquire locks in order **`ServiceBay -> Technician -> Vehicle -> Appointment`** and perform fresh/locking overlap reads after acquiring locks. Concurrent tests must run against real MySQL 8.
 - **NFR-03 Performance (Local Assessment Targets, not SLAs):** Availability query < 300 ms; booking request < 500 ms; appointment listing < 300 ms.
 - **NFR-04 Maintainability:** Modular monolith where **Scheduling is the sole owner** of reservation allocation and overlap checks. Clear package boundaries, DTO-only API contracts, Flyway migrations, centralized error handling.
 - **NFR-05 Observability:** Structured logs with correlation ID, Spring Boot Actuator (`/actuator/health`, `/actuator/metrics`, optional `/actuator/prometheus`), and Micrometer metrics.
@@ -77,7 +77,7 @@ Automotive dealerships need a centralized system to replace manual vehicle servi
 
 - **Build Tool:** Preserve existing **Gradle** (`backend/service-scheduler/build.gradle`) with Java 21 and Spring Boot `4.2.0`.
 - **Database:** MySQL 8 with `DATETIME(6)` UTC storage, `BINARY(16)` UUIDv7 primary keys, and Flyway migrations.
-- **No Premature Infrastructure:** No Redis, Kafka, or microservices in MVP.
+- **No Premature Infrastructure:** No Kafka or microservices in MVP. MySQL 8 is the source of truth for all business records; Redis 7 is used strictly for atomic write-API idempotency.
 
 ---
 

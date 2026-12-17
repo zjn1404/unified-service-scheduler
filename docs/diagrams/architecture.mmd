@@ -4,7 +4,7 @@ flowchart TB
 
     subgraph App["Spring Boot Application (Java 21 / Layered Monolith)"]
         Controller["controller/<br/>(Thin REST Endpoints, Zero Business Logic)"]
-        Service["service/<br/>(AppointmentService, SchedulingService, BookingAttemptTx, AvailabilityService, LookupService)"]
+        Service["service/<br/>(AppointmentService, SchedulingService, BookingAttemptTx, AvailabilityService, IdempotencyService, LookupService)"]
         Repository["repository/<br/>(Spring Data JPA Repositories)"]
         Entity["entity/<br/>(JPA Entities & Enums)"]
         DTO["dto/<br/>(Request/Response Records)"]
@@ -12,12 +12,14 @@ flowchart TB
     end
 
     DB[("MySQL 8<br/>(Source of Truth, ACID, InnoDB Row Locks)")]
+    Redis[("Redis 7<br/>(Atomic Idempotency-Key Store)")]
 
     Client --> Filter
     Filter --> Controller
     Controller --> Service
     Controller --> DTO
     Service --> Repository
+    Service --> Redis
     Service --> Entity
     Service --> DTO
     Service --> Common

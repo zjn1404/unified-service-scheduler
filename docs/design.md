@@ -7,7 +7,7 @@
 
 ## 1. Architecture & Modular Monolith Boundaries
 
-The system is a single Spring Boot 4.2.0 (Java 21, Gradle) modular monolith backed by one MySQL 8 database.
+The system is a single Spring Boot 4.2.0 (Java 21, Gradle) **layered monolith** (`controller -> service -> repository`, `entity`, `dto`, `common`) backed by **MySQL 8** (source of truth for business records) and **Redis 7** (atomic `Idempotency-Key` store).
 
 ### Java Package Structure
 ```text
@@ -101,7 +101,8 @@ To guarantee dealership, customer, vehicle, service, and resource consistency in
 All reservation-changing operations (Booking, Cancellation, and manual Status transitions) MUST acquire locks in one strict order:
 1. **Lock `ServiceBay`** (`SELECT id FROM service_bays WHERE id = :bayId FOR UPDATE`)
 2. **Lock `Technician`** (`SELECT id FROM technicians WHERE id = :techId FOR UPDATE`)
-3. **Lock `Appointment`** (for existing appointment mutations: `SELECT ... FROM appointments WHERE id = :id FOR UPDATE`)
+3. **Lock `Vehicle`** (`SELECT id FROM vehicles WHERE id = :vehicleId FOR UPDATE`)
+4. **Lock `Appointment`** (for existing appointment mutations: `SELECT ... FROM appointments WHERE id = :id FOR UPDATE`)
 
 ### Fresh Reads & Isolation Level
 - **Recommended Isolation Level:** **`READ COMMITTED`** for booking/cancellation/status transactions via `TransactionTemplate` (`PROPAGATION_REQUIRES_NEW`).
@@ -114,10 +115,10 @@ All reservation-changing operations (Booking, Cancellation, and manual Status tr
 - Bounded retries for candidate exhaustion and transient deadlocks; no network calls inside transactions.
 
 ### Cancellation & Manual Status Transition Flow
-1. Unlocked initial read of `appointments` by `id` to discover `serviceBayId` and `technicianId` (`404` if missing).
+1. Unlocked initial read of `appointments` by `id` to discover `serviceBayId`, `technicianId`, and `vehicleId` (`404` if missing).
 2. Inside `TransactionTemplate`:
-   - Lock `ServiceBay` -> Lock `Technician` -> Lock `Appointment` (`FOR UPDATE`).
-   - Revalidate `appointment.status` transition and confirm `serviceBayId`/`technicianId` still match the locked resources.
+   - Lock `ServiceBay` -> Lock `Technician` -> Lock `Vehicle` -> Lock `Appointment` (`FOR UPDATE`).
+   - Revalidate `appointment.status` transition and confirm `serviceBayId`/`technicianId`/`vehicleId` still match the locked resources.
    - Update `status`, `updated_at`, and insert `APPOINTMENT_CANCELLED` / `STATUS_CHANGED` audit record atomically.
 
 ---
@@ -127,5 +128,5 @@ All reservation-changing operations (Booking, Cancellation, and manual Status tr
 - **Timezones:** Store UTC `DATETIME(6)`. Validate `08:00–20:00` operating window in `dealership.timezone` (`ZoneId`) using `Instant` arithmetic (`startInstant.plusMinutes(duration)`).
 - **Authentication:** Explicitly omitted for MVP (treated as an MVP limitation, not a production security design).
 - **Observability:** `CorrelationIdFilter` (MDC `correlationId`), structured logs (no PII), Spring Boot Actuator, and Micrometer counters/timers.
-- **Redis:** Omitted for MVP; MySQL 8 is the source of truth.
+- **Redis (Idempotency Only):** Redis 7 (`StringRedisTemplate`) is used exclusively to enforce required `Idempotency-Key` headers on write endpoints via atomic `SET NX` (`IN_PROGRESS` / `COMPLETED` states + SHA-256 payload hash, 24h TTL). MySQL 8 remains the sole source of truth for all business records and availability; Redis is not used to cache availability or entity reads.
 - **Build Tool:** Preserve **Gradle** (`build.gradle`) and add Flyway (`flyway-mysql`), Validation, Actuator, `uuid-creator`, SpringDoc OpenAPI, and Testcontainers.

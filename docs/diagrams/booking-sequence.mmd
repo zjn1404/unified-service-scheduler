@@ -3,12 +3,14 @@ sequenceDiagram
     actor Client
     participant API as AppointmentController
     participant AppSvc as AppointmentService
+    participant Idem as IdempotencyService (Redis)
     participant Sched as SchedulingService
     participant Attempt as BookingAttemptTx (TransactionTemplate)
     participant DB as MySQL 8
 
-    Client->>API: POST /api/v1/appointments
-    API->>AppSvc: createAppointment(request)
+    Client->>API: POST /api/v1/appointments (Idempotency-Key)
+    API->>AppSvc: createAppointment(request, idempotencyKey)
+    AppSvc->>Idem: SET NX idempotency:create_appointment:{key} IN_PROGRESS
     AppSvc->>DB: Validate dealership, customer, dealership_customers, vehicle, serviceType
     AppSvc->>Sched: allocateAndBook(validatedRequest)
     Sched->>Sched: Compute endTime = startTime + serviceType.durationMinutes
@@ -21,7 +23,8 @@ sequenceDiagram
         Sched->>Attempt: executeInNewTransaction(bayId, techId, vehicleId, interval, serviceSnapshot)
         Attempt->>DB: SELECT ... FROM service_bays WHERE id = :bayId FOR UPDATE
         Attempt->>DB: SELECT ... FROM technicians WHERE id = :techId FOR UPDATE
-        Attempt->>DB: Check overlapping active appointments (bay, tech, vehicle) via current/locking read
+        Attempt->>DB: SELECT ... FROM vehicles WHERE id = :vehicleId FOR UPDATE
+        Attempt->>DB: Check overlapping active appointments (vehicle, bay, tech) via current/locking read
         alt Conflict found on bay, tech, or vehicle
             Attempt-->>DB: Rollback transaction
             Attempt-->>Sched: CandidateUnavailable

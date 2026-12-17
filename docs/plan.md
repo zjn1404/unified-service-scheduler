@@ -20,7 +20,7 @@
 ### Phase 3: Scheduling, Lifecycle & Audit
 - Implement `scheduling` as the **sole owner** of availability, candidate selection, and reservation locking:
   - `GET /api/v1/availability`
-  - `BookingAttemptTx` via `TransactionTemplate` (`READ_COMMITTED`, `PROPAGATION_REQUIRES_NEW`) with **`ServiceBay -> Technician -> Appointment`** lock order and bounded retries.
+  - `BookingAttemptTx` via `TransactionTemplate` (`READ_COMMITTED`, `PROPAGATION_REQUIRES_NEW`) with **`ServiceBay -> Technician -> Vehicle -> Appointment`** lock order and bounded retries.
   - Service snapshot capture (`service_name_snapshot`, `service_description_snapshot`, `service_duration_minutes_snapshot`) on appointment creation.
 - Implement `appointment` module:
   - `POST /api/v1/appointments`
@@ -53,15 +53,17 @@
 - Historical service snapshot immutability: updating a `ServiceType`'s name or duration does not alter existing appointments.
 - Manual `NO_SHOW`, `IN_PROGRESS`, `COMPLETED`, and `CANCELLED` transitions + chronological audit history.
 
-### Real Concurrency Tests (Testcontainers MySQL 8 + `ExecutorService` + `CountDownLatch`)
-All concurrency tests run against **real MySQL 8** with independent transactions and deterministic barriers (no H2, no mocks):
+### Real Concurrency Tests (Testcontainers MySQL 8 + Redis 7 + `ExecutorService` + `CountDownLatch`)
+All concurrency tests run against **real MySQL 8 and Redis 7** with independent transactions and deterministic barriers (no H2, no mocks):
 1. **Same Technician Overlap:** Two concurrent requests compete for 1 qualified technician -> 1 succeeds (`201`), 1 fails (`409`).
-2. **Same ServiceBay Overlap:** Two concurrent requests compete for 1 bay -> 1 succeeds (`201`), 1 fails (`409`).
+2. **Same ServiceBay Overlap:** Two concurrent requests compete for 1 active bay -> 1 succeeds (`201`), 1 fails (`409`).
 3. **Same Technician & Bay:** Two concurrent requests with 1 tech and 1 bay -> 1 succeeds (`201`), 1 fails (`409`).
-4. **Alternative Resource Allocation:** Two concurrent requests with 2 qualified technicians and 2 bays -> both succeed (`201`) with distinct resources.
+4. **Alternative Resource Allocation:** Two concurrent requests with 2 qualified technicians and 2+ bays -> both succeed (`201`) with distinct resources.
 5. **Adjacent Appointments:** `[10:00, 11:00)` and `[11:00, 12:00)` on 1 tech and 1 bay -> both succeed (`201`).
-6. **Cancellation + Rebooking:** Concurrent or immediate post-cancel booking for the freed slot -> cancellation succeeds (`200`), slot becomes bookable again (`201`), zero deadlocks under `ServiceBay -> Technician -> Appointment` lock order.
+6. **Cancellation + Rebooking:** Concurrent or immediate post-cancel booking for the freed slot -> cancellation succeeds (`200`), slot becomes bookable again (`201`), zero deadlocks under `ServiceBay -> Technician -> Vehicle -> Appointment` lock order.
 7. **Audit Atomicity Rollback:** Simulated `appointment_audits` failure rolls back appointment insert/update completely.
+8. **Same Vehicle Race (Different Technicians & Bays):** Two concurrent requests for the same vehicle when multiple techs and bays are available -> `Vehicle` row lock serializes the check so exactly 1 succeeds (`201`) and 1 fails (`409` `VEHICLE_CONFLICT`).
+9. **Simultaneous Same Idempotency-Key:** Two concurrent requests with the same `Idempotency-Key` and payload -> Redis `SET NX` ensures the operation executes once and both receive the same appointment ID.
 
 ---
 
