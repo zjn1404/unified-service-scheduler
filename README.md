@@ -2,6 +2,8 @@
 
 A production-minded automotive dealership service appointment scheduler built with **Java 21**, **Spring Boot 4.2**, **MySQL 8**, **Redis 7**, **Flyway**, and a **React** demonstration UI. It replaces manual booking with automated, concurrency-safe allocation of a qualified `Technician` and an interchangeable `ServiceBay`.
 
+> **Quick Documentation Links:** [System Design Document (`design.md`)](docs/design.md) • [API & Functional Spec (`spec.md`)](docs/spec.md) • [Requirements (`requirements.md`)](docs/requirements.md) • [Testing Report (`testing.md`)](docs/testing.md) • [AI Collaboration (`ai-collaboration.md`)](docs/ai-collaboration.md) • [ADRs (`docs/decisions/`)](docs/decisions/ADR-001-modular-monolith.md)
+
 ---
 
 ## 1. Key Features

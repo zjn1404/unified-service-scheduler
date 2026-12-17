@@ -1,132 +1,451 @@
-# Unified Service Scheduler — Technical Design Document
+# Unified Service Scheduler
+## System Design Document
 
-> **Source Material:** [system-specification-v1.md](file:///d:/DEV/project/unified-service-scheduler/docs/input/system-specification-v1.md)  
-> **Diagrams:** [architecture.mmd](file:///d:/DEV/project/unified-service-scheduler/docs/diagrams/architecture.mmd) | [module-dependencies.mmd](file:///d:/DEV/project/unified-service-scheduler/docs/diagrams/module-dependencies.mmd) | [erd.mmd](file:///d:/DEV/project/unified-service-scheduler/docs/diagrams/erd.mmd) | [booking-sequence.mmd](file:///d:/DEV/project/unified-service-scheduler/docs/diagrams/booking-sequence.mmd)
+**Project:** Unified Service Scheduler  
+**Architecture:** Layered Monolith  
+**Backend:** Java 21, Spring Boot 4.2  
+**Database:** MySQL 8.4  
+**Cache / Idempotency:** Redis 7  
+**Frontend:** React 19, Vite
 
 ---
 
-## 1. Architecture & Modular Monolith Boundaries
+## 1. Overview
 
-The system is a single Spring Boot 4.2.0 (Java 21, Gradle) **layered monolith** (`controller -> service -> repository`, `entity`, `dto`, `common`) backed by **MySQL 8** (source of truth for business records) and **Redis 7** (atomic `Idempotency-Key` store).
+Unified Service Scheduler is a backend system for managing vehicle service appointments across automotive dealerships.
 
-### Java Package Structure
-```text
-com.servicescheduler
-├── controller/       # Thin REST controllers (/api/v1/**), zero business logic
-├── service/          # Business logic, validation, SchedulingService (sole reservation owner), BookingAttemptTx, LookupService
-├── repository/       # Pure Spring Data JPA repositories (DB interaction only)
-├── entity/           # JPA entities and domain enums (AppointmentStatus, AuditEventType, ActorType)
-├── dto/              # Request/Response DTO records (never expose JPA entities)
-└── common/           # UUIDv7 generator, Clock config, CORS config, CorrelationIdFilter, ProblemDetail handler
+Customers can request an appointment by selecting a dealership, vehicle, service type, and preferred time. The system automatically allocates:
+
+- An active technician qualified to perform the requested service.
+- An available service bay at the selected dealership.
+
+The system calculates the appointment duration, validates dealership operating hours, and persists the appointment together with its assigned resources and audit history.
+
+The primary engineering challenge is ensuring that concurrent booking requests cannot reserve the same technician, service bay, or vehicle for overlapping time periods.
+
+### 1.1 Objectives
+
+- Provide REST APIs for appointment booking, availability checks, retrieval, cancellation, and status management.
+- Automatically allocate qualified technicians and available service bays.
+- Prevent overlapping active appointments across technicians, service bays, and vehicles.
+- Maintain historical service snapshots and an auditable appointment lifecycle.
+- Support safe retries of write requests through idempotency.
+- Provide application observability through correlation IDs, structured logs, metrics, and health checks.
+
+### 1.2 Scope
+
+The solution is implemented as a single Spring Boot application with a relational database and Redis.
+
+A lightweight React frontend demonstrates the primary booking and appointment-management workflows.
+
+Authentication, authorization, payment processing, notifications, and external dealership integrations are outside the current MVP scope.
+
+---
+
+## 2. System Architecture
+
+The application follows a layered monolithic architecture. Responsibilities are separated into controller, service, repository, entity, DTO, and common packages.
+
+This approach keeps deployment and transaction management straightforward while maintaining clear ownership of business logic.
+
+### 2.1 High-Level Architecture
+
+```mermaid
+flowchart TB
+    Client["React Demo UI / API Client"]
+    Filter["CorrelationIdFilter"]
+    
+    subgraph App["Spring Boot Application - Java 21"]
+        Controller["Controller Layer<br/>REST Endpoints"]
+        Service["Service Layer<br/>AppointmentService<br/>SchedulingService<br/>AvailabilityService<br/>IdempotencyService"]
+        Tx["BookingAttemptTx<br/>TransactionTemplate"]
+        Repository["Repository Layer<br/>Spring Data JPA"]
+    end
+
+    MySQL[("MySQL 8.4<br/>Business Data & Transactions")]
+    Redis[("Redis 7<br/>Idempotency State")]
+    Monitoring["Actuator / Micrometer<br/>Structured Logging"]
+
+    Client --> Filter --> Controller
+    Controller --> Service
+    Service --> Tx
+    Tx --> Repository
+    Repository --> MySQL
+    Service <--> Redis
+    Service --> Monitoring
+    Controller --> Monitoring
 ```
 
-### Layer & Ownership Rules
-- **Strict Layering (`controller -> service -> repository`):** Controllers only bind/validate HTTP inputs and delegate to `service/`; `repository/` only interacts with MySQL.
-- **`SchedulingService` & `BookingAttemptTx` are the sole owners** of reservation allocation, pessimistic resource locking, and interval-overlap checks.
-- All API controllers return DTOs from `dto/`; JPA entities in `entity/` never cross the controller boundary.
+### 2.2 Component Responsibilities
+
+| Component | Responsibility |
+|---|---|
+| Controller Layer | Exposes REST endpoints, validates HTTP input, and delegates to application services. |
+| AppointmentService | Coordinates appointment creation, retrieval, cancellation, status transitions, and history. |
+| SchedulingService | Owns resource allocation, candidate selection, overlap validation orchestration, and bounded retries. |
+| BookingAttemptTx | Executes individual booking and status-transition operations in isolated database transactions. |
+| AvailabilityService | Calculates the number of eligible technicians and available service bays for a requested time slot. |
+| IdempotencyService | Coordinates write-request deduplication using Redis atomic claims and cached responses. |
+| Repository Layer | Encapsulates database queries, overlap checks, and pessimistic row locking. |
+| MySQL | Stores authoritative business data, appointments, resource assignments, and audit records. |
+| Redis | Stores idempotency request states and completed responses. |
+| Observability | Provides request correlation, application metrics, health information, and structured logging. |
 
 ---
 
-## 2. Identifier Strategy
+## 3. Technology Choices
 
-| Table | Primary Key | Storage | Generation |
-|---|---|---|---|
-| `dealerships`, `customers`, `vehicles`, `technicians`, `service_bays`, `service_types`, `appointments`, `appointment_audits` | **UUIDv7** | `BINARY(16)` | Application-side (`com.github.f4b6a3:uuid-creator` `UuidCreator.getTimeOrderedEpoch()`) |
-| `qualifications` | `BIGINT AUTO_INCREMENT` | 8-byte integer | MySQL `AUTO_INCREMENT` |
-| `dealership_customers`, `technician_qualifications`, `service_required_qualifications`, `business_hours` | Composite PK | Natural FKs/keys | Application-supplied |
+| Technology | Purpose | Reason |
+|---|---|---|
+| Java 21 | Backend language | Strong typing and mature ecosystem. |
+| Spring Boot 4.2 | Application framework | REST APIs, dependency injection, validation, and transaction management. |
+| Spring Data JPA | Persistence | Repository abstraction and database interaction. |
+| MySQL 8.4 / InnoDB | Primary database | ACID transactions, relational integrity, and row-level locking. |
+| Redis 7 | Idempotency | Atomic request claiming and fast response lookup. |
+| Flyway | Database migrations | Version-controlled schema evolution. |
+| JUnit 5 / Mockito | Unit testing | Verification of business logic and application behavior. |
+| Testcontainers | Integration testing | Tests against real MySQL and Redis instances. |
+| React 19 / Vite | Demo frontend | Lightweight interface for exercising backend APIs. |
+| Micrometer / Actuator | Observability | Application metrics and health endpoints. |
+| Docker Compose | Local environment | Consistent local infrastructure setup. |
 
-- **UUIDv7 vs. UUIDv4 / ULID:** UUIDv7 provides RFC 9562 standard `java.util.UUID` compatibility and time-ordered B+Tree append locality (avoiding UUIDv4 page splits).
-- **Standard Byte Order:** Store `BINARY(16)` in standard big-endian UUIDv7 byte order (do **not** apply UUIDv1 byte swapping).
-
----
-
-## 3. Database Schema (MySQL 8)
-
-All timestamps are `DATETIME(6)` stored in **UTC**. Engine: `InnoDB`, charset `utf8mb4`.
-
-### Cross-Entity Integrity via Composite Foreign Keys
-To guarantee dealership, customer, vehicle, service, and resource consistency in the database:
-- `customers` is global (a customer can associate with multiple dealerships via `dealership_customers`).
-- `vehicles` belongs to a `customer_id` (`UNIQUE KEY (id, customer_id)`).
-- `service_types`, `technicians`, and `service_bays` each carry `UNIQUE KEY (id, dealership_id)`.
-- `appointments` enforces composite FKs for `(vehicle_id, customer_id)`, `(service_type_id, dealership_id)`, `(technician_id, dealership_id)`, `(service_bay_id, dealership_id)`, and `(dealership_id, customer_id) -> dealership_customers(dealership_id, customer_id)`.
-
-### Table Definitions (13 Tables)
-
-1. **`dealerships`**: `id BINARY(16) PK`, `name VARCHAR(150) NOT NULL`, `timezone VARCHAR(64) NOT NULL`, `active BOOLEAN NOT NULL DEFAULT TRUE`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`.
-2. **`business_hours`**: `dealership_id BINARY(16) NOT NULL`, `day_of_week TINYINT NOT NULL` (`1`..`7`), `open_time TIME NULL` (default `08:00:00`), `close_time TIME NULL` (default `20:00:00`), `closed BOOLEAN NOT NULL DEFAULT FALSE`, `PRIMARY KEY (dealership_id, day_of_week)`, `FK (dealership_id) -> dealerships(id)`, `CHECK (closed = TRUE OR (open_time IS NOT NULL AND close_time IS NOT NULL AND open_time < close_time))`.
-3. **`customers`**: `id BINARY(16) PK`, `name VARCHAR(150) NOT NULL`, `email VARCHAR(255) NOT NULL UNIQUE`, `phone VARCHAR(40) NULL`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`.
-4. **`dealership_customers`**: `dealership_id BINARY(16) NOT NULL`, `customer_id BINARY(16) NOT NULL`, `created_at DATETIME(6) NOT NULL`, `PRIMARY KEY (dealership_id, customer_id)`, `FK (dealership_id) -> dealerships(id)`, `FK (customer_id) -> customers(id)`, `INDEX idx_dc_customer (customer_id)`.
-5. **`vehicles`**: `id BINARY(16) PK`, `customer_id BINARY(16) NOT NULL`, `registration_number VARCHAR(32) NOT NULL UNIQUE`, `vin VARCHAR(32) NULL`, `make VARCHAR(80) NOT NULL`, `model VARCHAR(80) NOT NULL`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`, `UNIQUE KEY uk_vehicle_id_customer (id, customer_id)`, `FK (customer_id) -> customers(id)`.
-6. **`service_types`**: `id BINARY(16) PK`, `dealership_id BINARY(16) NOT NULL`, `name VARCHAR(120) NOT NULL`, `description VARCHAR(500) NULL`, `duration_minutes INT NOT NULL`, `active BOOLEAN NOT NULL DEFAULT TRUE`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`, `UNIQUE KEY uk_service_type_id_dealership (id, dealership_id)`, `UNIQUE KEY uk_service_type_dealership_name (dealership_id, name)`, `CHECK (duration_minutes > 0)`, `FK (dealership_id) -> dealerships(id)`.
-7. **`technicians`**: `id BINARY(16) PK`, `dealership_id BINARY(16) NOT NULL`, `name VARCHAR(150) NOT NULL`, `active BOOLEAN NOT NULL DEFAULT TRUE`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`, `UNIQUE KEY uk_technician_id_dealership (id, dealership_id)`, `FK (dealership_id) -> dealerships(id)`.
-8. **`service_bays`**: `id BINARY(16) PK`, `dealership_id BINARY(16) NOT NULL`, `name VARCHAR(100) NOT NULL`, `active BOOLEAN NOT NULL DEFAULT TRUE`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`, `UNIQUE KEY uk_bay_id_dealership (id, dealership_id)`, `UNIQUE KEY uk_bay_dealership_name (dealership_id, name)`, `FK (dealership_id) -> dealerships(id)`.
-9. **`qualifications`**: `id BIGINT AUTO_INCREMENT PK`, `name VARCHAR(100) NOT NULL UNIQUE`, `description VARCHAR(255) NULL`.
-10. **`technician_qualifications`**: `technician_id BINARY(16) NOT NULL`, `qualification_id BIGINT NOT NULL`, `PRIMARY KEY (technician_id, qualification_id)`, FKs to `technicians(id)` and `qualifications(id)`.
-11. **`service_required_qualifications`**: `service_type_id BINARY(16) NOT NULL`, `qualification_id BIGINT NOT NULL`, `PRIMARY KEY (service_type_id, qualification_id)`, FKs to `service_types(id)` and `qualifications(id)`.
-12. **`appointments`**:
-    - `id BINARY(16) PK`, `dealership_id BINARY(16) NOT NULL`, `customer_id BINARY(16) NOT NULL`, `vehicle_id BINARY(16) NOT NULL`, `service_type_id BINARY(16) NOT NULL`, `technician_id BINARY(16) NOT NULL`, `service_bay_id BINARY(16) NOT NULL`.
-    - Historical snapshot columns: `service_name_snapshot VARCHAR(120) NOT NULL`, `service_description_snapshot VARCHAR(500) NULL`, `service_duration_minutes_snapshot INT NOT NULL`.
-    - Scheduling & lifecycle: `start_time DATETIME(6) NOT NULL`, `end_time DATETIME(6) NOT NULL`, `status VARCHAR(24) NOT NULL`, `created_at DATETIME(6) NOT NULL`, `updated_at DATETIME(6) NOT NULL`, `created_by BINARY(16) NULL`, `updated_by BINARY(16) NULL`.
-    - `CHECK (start_time < end_time)` and `CHECK (service_duration_minutes_snapshot > 0)`.
-    - Composite FKs:
-      - `(dealership_id, customer_id) -> dealership_customers(dealership_id, customer_id)`
-      - `(vehicle_id, customer_id) -> vehicles(id, customer_id)`
-      - `(service_type_id, dealership_id) -> service_types(id, dealership_id)`
-      - `(technician_id, dealership_id) -> technicians(id, dealership_id)`
-      - `(service_bay_id, dealership_id) -> service_bays(id, dealership_id)`
-    - Indexes:
-      - `idx_appointment_technician_time (technician_id, status, start_time, end_time)`
-      - `idx_appointment_bay_time (service_bay_id, status, start_time, end_time)`
-      - `idx_appointment_vehicle_time (vehicle_id, status, start_time, end_time)`
-      - `idx_appointment_dealership_time (dealership_id, start_time)`
-      - `idx_appointment_customer_time (customer_id, start_time)`
-13. **`appointment_audits`**:
-    - `id BINARY(16) PK`, `appointment_id BINARY(16) NOT NULL`, `event_type VARCHAR(32) NOT NULL`, `actor_id BINARY(16) NULL`, `actor_type VARCHAR(32) NOT NULL`, `old_values JSON NULL`, `new_values JSON NULL`, `occurred_at DATETIME(6) NOT NULL`.
-    - `FK (appointment_id) -> appointments(id)`, `idx_appointment_audit_history (appointment_id, occurred_at, id)`.
+**Data ownership:** MySQL is the source of truth for all business records. Redis is used exclusively for write-request idempotency, not as a replacement for persistent business data.
 
 ---
 
-## 4. Audit Design
+## 4. Core Data Model
 
-- **Narrow Scope:** Only `APPOINTMENT_CREATED`, `APPOINTMENT_CANCELLED`, `STATUS_CHANGED`, and `RESOURCE_REASSIGNED` are recorded in `appointment_audits`.
-- **Transactional Atomicity:** Audit inserts execute in the **exact same database transaction** as the appointment mutation.
-- **PII Minimization:** Store IDs, statuses, timestamps, and optional reason in JSON; avoid customer email/phone.
+The relational model represents dealerships, customers, vehicles, services, technicians, service bays, appointments, and appointment history.
 
----
+| Entity | Responsibility |
+|---|---|
+| Dealership | Represents a service location and its operating hours. |
+| Customer | Represents a customer requesting vehicle services. |
+| DealershipCustomer | Associates customers with dealerships where they are registered. |
+| Vehicle | Represents a vehicle owned by a customer. |
+| ServiceType | Defines a service and its estimated duration. |
+| Qualification | Defines the qualifications required for specific services. |
+| Technician | Represents a mechanic who performs services. |
+| TechnicianQualification | Associates technicians with their qualifications. |
+| ServiceBay | Represents a physical workshop station. |
+| Appointment | Stores the booking, assigned resources, time range, and status. |
+| AppointmentAudit | Stores the historical record of appointment changes. |
 
-## 5. Concurrency Control & Transaction Boundaries
+The schema also includes supporting business-hours and service-qualification relationship tables.
 
-### Standardized Global Lock Order
-All reservation-changing operations (Booking, Cancellation, and manual Status transitions) MUST acquire locks in one strict order:
-1. **Lock `ServiceBay`** (`SELECT id FROM service_bays WHERE id = :bayId FOR UPDATE`)
-2. **Lock `Technician`** (`SELECT id FROM technicians WHERE id = :techId FOR UPDATE`)
-3. **Lock `Vehicle`** (`SELECT id FROM vehicles WHERE id = :vehicleId FOR UPDATE`)
-4. **Lock `Appointment`** (for existing appointment mutations: `SELECT ... FROM appointments WHERE id = :id FOR UPDATE`)
+### Important data-design decisions
 
-### Fresh Reads & Isolation Level
-- **Recommended Isolation Level:** **`READ COMMITTED`** for booking/cancellation/status transactions via `TransactionTemplate` (`PROPAGATION_REQUIRES_NEW`).
-  - Locking `ServiceBay` and `Technician` serializes competing transactions for those resources. Under `READ COMMITTED`, the subsequent overlap `SELECT`s on `appointments` (for bay, technician, and vehicle) always read the **latest committed data** without InnoDB `REPEATABLE READ` gap-lock deadlocks on empty ranges.
-  - If `REPEATABLE READ` is used instead, overlap `SELECT`s MUST use `FOR UPDATE` so InnoDB performs a locking read rather than reading a stale initial snapshot; behavior must be verified against the target MySQL 8 version in Testcontainers.
-
-### Booking & Retry Flow
-- Outer orchestrator in `Scheduling` is **non-transactional**.
-- Each candidate `(ServiceBay, Technician)` attempt runs in its own `TransactionTemplate` (`REQUIRES_NEW`) transaction so a rollback never taints an outer transaction (`UnexpectedRollbackException`).
-- Bounded retries for candidate exhaustion and transient deadlocks; no network calls inside transactions.
-
-### Cancellation & Manual Status Transition Flow
-1. Unlocked initial read of `appointments` by `id` to discover `serviceBayId`, `technicianId`, and `vehicleId` (`404` if missing).
-2. Inside `TransactionTemplate`:
-   - Lock `ServiceBay` -> Lock `Technician` -> Lock `Vehicle` -> Lock `Appointment` (`FOR UPDATE`).
-   - Revalidate `appointment.status` transition and confirm `serviceBayId`/`technicianId`/`vehicleId` still match the locked resources.
-   - Update `status`, `updated_at`, and insert `APPOINTMENT_CANCELLED` / `STATUS_CHANGED` audit record atomically.
+- UUIDv7 identifiers are stored as `BINARY(16)` for primary entities.
+- Appointment records contain snapshots of service name, description, and duration.
+- Composite foreign keys enforce important relationships, including vehicle ownership and customer-dealership registration.
+- Appointment audit records are append-only and persisted in the same transaction as the corresponding appointment mutation.
 
 ---
 
-## 6. Timezone, Observability & Technology Decisions
+## 5. Appointment Booking Workflow
 
-- **Timezones:** Store UTC `DATETIME(6)`. Validate `08:00–20:00` operating window in `dealership.timezone` (`ZoneId`) using `Instant` arithmetic (`startInstant.plusMinutes(duration)`).
-- **Authentication:** Explicitly omitted for MVP (treated as an MVP limitation, not a production security design).
-- **Observability:** `CorrelationIdFilter` (MDC `correlationId`), structured logs (no PII), Spring Boot Actuator, and Micrometer counters/timers.
-- **Redis (Idempotency Only):** Redis 7 (`StringRedisTemplate`) is used exclusively to enforce required `Idempotency-Key` headers on write endpoints via atomic `SET NX` (`IN_PROGRESS` / `COMPLETED` states + SHA-256 payload hash, 24h TTL). MySQL 8 remains the sole source of truth for all business records and availability; Redis is not used to cache availability or entity reads.
-- **Build Tool:** Preserve **Gradle** (`build.gradle`) and add Flyway (`flyway-mysql`), Validation, Actuator, `uuid-creator`, SpringDoc OpenAPI, and Testcontainers.
+The booking workflow is coordinated by `AppointmentService` and `SchedulingService`.
+
+### 5.1 Booking Steps
+
+1. Receive the booking request and validate the `Idempotency-Key`.
+2. Atomically claim the idempotency key in Redis.
+3. Validate the dealership, customer, dealership registration, vehicle ownership, and service type.
+4. Calculate the appointment end time using the service duration.
+5. Validate the requested interval against dealership operating hours and future-time requirements.
+6. Find active technicians with the required qualifications.
+7. Find active service bays belonging to the dealership.
+8. Generate deterministic technician and service-bay candidate combinations.
+9. Attempt each candidate inside an isolated database transaction.
+10. Lock the selected resources and check for overlapping active appointments.
+11. Insert the appointment and its initial audit record in the same transaction.
+12. Store the completed response in Redis and return the appointment.
+
+The scheduler supports up to 10 candidate combinations and up to 3 deadlock retries per candidate attempt.
+
+### 5.2 Booking Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant API as AppointmentController
+    participant App as AppointmentService
+    participant Redis as IdempotencyService
+    participant Scheduler as SchedulingService
+    participant Tx as BookingAttemptTx
+    participant DB as MySQL
+
+    Client->>API: POST /appointments + Idempotency-Key
+    API->>App: createAppointment()
+    App->>Redis: Atomic SET NX (IN_PROGRESS)
+
+    alt Existing completed request
+        Redis-->>App: Cached response
+        App-->>API: Original response
+    else New request claimed
+        Redis-->>App: Claim successful
+        App->>App: Validate request and entities
+        App->>Scheduler: Allocate and book
+        Scheduler->>DB: Find eligible technicians and bays
+
+        loop Bounded candidate attempts
+            Scheduler->>Tx: Try booking
+            Tx->>DB: Begin READ_COMMITTED transaction
+            Tx->>DB: Lock ServiceBay
+            Tx->>DB: Lock Technician
+            Tx->>DB: Lock Vehicle
+            Tx->>DB: Check overlapping appointments
+
+            alt All resources available
+                Tx->>DB: Insert appointment
+                Tx->>DB: Insert audit record
+                Tx->>DB: Commit
+                Tx-->>Scheduler: Booking successful
+            else Conflict
+                Tx->>DB: Rollback
+                Tx-->>Scheduler: Candidate unavailable
+            end
+        end
+
+        Scheduler-->>App: Booking result
+        App->>Redis: Store COMPLETED response
+        App-->>API: Appointment response
+    end
+
+    API-->>Client: HTTP response
+```
+
+---
+
+## 6. Concurrency and Transaction Design
+
+Preventing double bookings is the most important consistency requirement.
+
+A simple availability query is insufficient because two requests may both observe the same resources as available before either request commits.
+
+The system therefore uses pessimistic row-level locking with a consistent global lock order.
+
+### 6.1 Overlap Detection
+
+Only appointments with status `CONFIRMED` or `IN_PROGRESS` reserve resources.
+
+Appointment intervals use half-open notation:
+
+`[startTime, endTime)`
+
+Two appointments overlap when:
+
+```sql
+existing.start_time < requested.end_time
+AND existing.end_time > requested.start_time
+```
+
+This allows adjacent appointments. For example, an appointment ending at 10:00 does not conflict with another starting at 10:00.
+
+### 6.2 Global Lock Order
+
+All reservation-changing operations acquire locks in this order:
+
+1. `ServiceBay`
+2. `Technician`
+3. `Vehicle`
+4. `Appointment`
+
+The booking transaction uses `SELECT ... FOR UPDATE` to lock the selected resource rows before checking appointment overlaps.
+
+The vehicle lock is particularly important: two concurrent requests for the same vehicle may otherwise select different technicians and service bays and both pass their overlap checks.
+
+By locking the vehicle row, competing transactions for that vehicle are serialized.
+
+Status transitions and cancellations follow the same global ordering. They first read the appointment's resource identifiers, lock those resources, then lock the appointment and revalidate that its resource assignments have not changed. If the snapshot is stale, the operation retries.
+
+### 6.3 Transaction Isolation and Deadlock Handling
+
+Each booking attempt uses `TransactionTemplate` with:
+
+- `READ_COMMITTED` isolation.
+- `PROPAGATION_REQUIRES_NEW`.
+- Pessimistic resource locks.
+- Fresh overlap checks after acquiring the locks.
+
+A failed candidate attempt is rolled back independently. Retryable locking failures restart in a new transaction.
+
+This prevents a failed transaction from being reused for another candidate and helps avoid lock-order inversion between booking and appointment lifecycle operations.
+
+### 6.4 Availability Semantics
+
+The availability endpoint provides an informational snapshot. It counts eligible technicians and available bays independently.
+
+It does not reserve resources or guarantee that a subsequent booking will succeed. The booking transaction is always the final authority.
+
+---
+
+## 7. API Design
+
+The backend exposes versioned REST endpoints under `/api/v1`.
+
+### 7.1 Appointment Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/appointments` | Create an appointment. Requires `Idempotency-Key`. |
+| GET | `/appointments/{id}` | Retrieve an appointment. |
+| GET | `/appointments` | List appointments with filtering and pagination. |
+| PATCH | `/appointments/{id}/cancel` | Cancel an appointment. Requires `Idempotency-Key`. |
+| PATCH | `/appointments/{id}/status` | Update appointment status. Requires `Idempotency-Key`. |
+| GET | `/appointments/{id}/history` | Retrieve chronological audit history. |
+
+### 7.2 Supporting Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/availability` | Check resource availability. |
+| GET | `/dealerships` | List dealerships. |
+| GET | `/dealerships/{id}/customers` | List registered customers. |
+| GET | `/customers/{id}/vehicles` | List customer vehicles. |
+| GET | `/dealerships/{id}/vehicles` | List dealership vehicles, optionally filtered by customer. |
+| GET | `/dealerships/{id}/service-types` | List available service types. |
+| GET | `/dealerships/{id}/technicians` | List technicians. |
+| GET | `/dealerships/{id}/service-bays` | List service bays. |
+
+The API uses DTOs rather than exposing JPA entities. Validation and business-rule failures are returned through a centralized RFC 9457-style error response containing a correlation ID.
+
+---
+
+## 8. Idempotency Design
+
+All write endpoints require an `Idempotency-Key` header.
+
+The `IdempotencyService` uses Redis 7 and an atomic `SET NX` operation to claim a key before executing the business operation.
+
+### 8.1 Request Lifecycle
+
+Each idempotency record contains:
+
+- Request state: `IN_PROGRESS` or `COMPLETED`.
+- SHA-256 hash of the request payload.
+- Serialized response when completed.
+
+The configured expiration periods are:
+
+| State | TTL |
+|---|---|
+| IN_PROGRESS | 30 seconds |
+| COMPLETED | 24 hours |
+
+### 8.2 Request Behavior
+
+| Situation | Expected Behavior |
+|---|---|
+| New key | Atomically claim the key and execute the operation. |
+| Same key and same payload, completed | Return the previously cached response. |
+| Same key and same payload, in progress | Poll briefly for completion; otherwise return `409 IDEMPOTENCY_IN_PROGRESS`. |
+| Same key with different payload | Return `409 IDEMPOTENCY_KEY_MISMATCH`. |
+| Business operation fails | Remove the in-progress key so the request can be retried. |
+
+Atomic claiming prevents two ordinary simultaneous requests using the same new key from both immediately entering the business workflow.
+
+**Reliability consideration:** Redis and MySQL do not share a transaction. The 30-second in-progress TTL and the separate completion write mean that Redis expiration, process failure after a database commit, or a failed completion write can still create recovery edge cases. The current design provides atomic request claiming, but does not claim distributed exactly-once execution. Persisting idempotency state in MySQL within the business transaction would provide stronger recovery guarantees.
+
+---
+
+## 9. Observability and Error Handling
+
+The system includes the following observability mechanisms:
+
+- **Correlation IDs:** `CorrelationIdFilter` reads `X-Correlation-Id` or generates a UUID when it is missing or blank. The value is returned in the response and placed in MDC for request-level log correlation.
+- **Structured logging:** Booking attempts, successful allocations, and retryable locking failures include relevant context.
+- **Micrometer metrics:** Tracks booking outcomes, booking duration, availability duration, and locking retries.
+- **Spring Boot Actuator:** Exposes application health and metrics.
+- **Appointment audit history:** Records lifecycle changes, actor information, and old/new values.
+
+Appointment creation and its initial audit record are persisted in the same database transaction. If audit insertion fails, the appointment transaction rolls back.
+
+---
+
+## 10. Testing Strategy
+
+The project combines unit tests, integration tests, and real database concurrency tests.
+
+### 10.1 Test Technologies
+
+- JUnit 5 and Mockito for unit tests.
+- Testcontainers for MySQL 8.4 and Redis 7.
+- `ExecutorService` and `CountDownLatch` for concurrent request execution.
+- Flyway migrations executed against the integration-test database.
+
+### 10.2 Concurrency Scenarios
+
+The repository includes nine concurrency scenarios:
+
+| # | Scenario | Expected Result |
+|---|---|---|
+| 1 | Two requests compete for the same technician. | Only one succeeds. |
+| 2 | Two requests compete for the same service bay. | Only one succeeds. |
+| 3 | Two requests compete for the same technician and bay. | Only one succeeds. |
+| 4 | Alternative technicians and bays are available. | Both succeed with distinct resources. |
+| 5 | Two appointments are adjacent but do not overlap. | Both succeed. |
+| 6 | Cancel an appointment and book the released slot. | Rebooking succeeds. |
+| 7 | Appointment audit insertion fails. | Appointment transaction rolls back. |
+| 8 | Two requests book the same vehicle using different resources. | Only one succeeds. |
+| 9 | Two simultaneous requests use the same idempotency key and payload. | Both receive the same appointment ID; the booking executes once under the tested scenario. |
+
+### 10.3 Reported Test Results
+
+The repository's testing report records the latest run as:
+
+**23 tests executed, 23 passed, 0 failed, 0 skipped.**
+
+The report includes unit tests, MySQL/Redis integration tests, and the nine concurrency scenarios.
+
+---
+
+## 11. AI-Assisted Engineering
+
+AI tools were used as development collaborators throughout requirements analysis, architecture exploration, implementation, and code review.
+
+The workflow included:
+
+1. Providing the original requirements and relevant technical context.
+2. Exploring implementation alternatives and identifying potential edge cases.
+3. Challenging architectural assumptions, especially around transaction boundaries, lock ordering, and idempotency.
+4. Reviewing suggested changes against actual application behavior and database semantics.
+5. Implementing selected changes and validating them through code review and automated tests.
+
+AI-generated suggestions were treated as proposals, not authoritative solutions. Final technical decisions, implementation changes, and verification remained the developer's responsibility.
+
+---
+
+## 12. MVP Limitations and Future Improvements
+
+### Current MVP Limitations
+
+- Authentication and role-based authorization are not implemented.
+- `X-Actor-Id` is optional and used for audit attribution, not identity verification.
+- All active service bays are interchangeable; service-specific bay compatibility is not modeled.
+- Dealership operating hours use a single daily operating window.
+- `NO_SHOW` is marked manually; no background scheduler is included.
+- Notifications, payments, and external dealership integrations are outside the current scope.
+- Redis-based idempotency does not provide a distributed transaction with MySQL.
+
+### Potential Improvements
+
+- Persist idempotency records transactionally in MySQL for stronger crash recovery.
+- Introduce authentication and role-based access control.
+- Add technician shifts, breaks, leave, and service-bay compatibility rules.
+- Add asynchronous appointment notifications.
+- Expand production monitoring with distributed tracing and operational dashboards.
+- Consider service decomposition only when actual scaling or organizational requirements justify it.
+
+---
+
+## 13. Conclusion
+
+Unified Service Scheduler is designed around transactional resource allocation rather than simple appointment CRUD operations.
+
+Its architecture combines a layered Spring Boot application, MySQL transactional consistency, pessimistic locking, a global resource-locking order, bounded deadlock retries, and Redis-backed idempotency.
+
+The implementation also includes audit history, structured observability, and real-database concurrency testing.
+
+The result is a maintainable backend foundation that addresses the central scheduling challenge: allocating multiple shared resources safely under concurrent booking requests.
