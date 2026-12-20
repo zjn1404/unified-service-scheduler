@@ -54,6 +54,8 @@ public class AvailabilityService {
                         "ServiceType does not belong to dealership: " + dealershipId);
             }
 
+            businessHoursValidator.validateFutureStart(startTime);
+
             int durationMinutes = serviceType.getDurationMinutes();
             if (!dealership.isActive() || !serviceType.isActive()) {
                 return new AvailabilityResponse(false, durationMinutes, 0, 0, false);

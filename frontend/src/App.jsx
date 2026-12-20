@@ -79,6 +79,18 @@ export default function App() {
 
   const toUtcIso = () => new Date(localDateTime).toISOString();
 
+  const formatLocalTime = (isoString) => {
+    if (!isoString) return '';
+    return new Date(isoString).toLocaleString(undefined, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    });
+  };
+
   const refreshAppointments = async () => {
     if (!dealershipId) return;
     const appts = await apiFetch(`/appointments?dealershipId=${dealershipId}`);
@@ -285,7 +297,7 @@ export default function App() {
                       <th style={{ padding: '8px 6px' }}>Status</th>
                       <th style={{ padding: '8px 6px' }}>Technician</th>
                       <th style={{ padding: '8px 6px' }}>Bay</th>
-                      <th style={{ padding: '8px 6px' }}>Start (UTC)</th>
+                      <th style={{ padding: '8px 6px' }}>Start (Local)</th>
                       <th style={{ padding: '8px 6px' }}>Actions</th>
                     </tr>
                   </thead>
@@ -307,7 +319,9 @@ export default function App() {
                           </td>
                           <td style={{ padding: '10px 6px' }}>{a.technician?.name}</td>
                           <td style={{ padding: '10px 6px' }}>{a.serviceBay?.name}</td>
-                          <td style={{ padding: '10px 6px', color: '#475569' }}>{a.startTime}</td>
+                          <td style={{ padding: '10px 6px', color: '#475569' }}>
+                            {formatLocalTime(a.startTime)} – {formatLocalTime(a.endTime).split(', ').pop()}
+                          </td>
                           <td style={{ padding: '10px 6px', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                             {a.status === 'CONFIRMED' && (
                               <>

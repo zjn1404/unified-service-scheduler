@@ -39,6 +39,11 @@ class AppointmentIntegrationTest extends AbstractMySqlIntegrationTest {
     @Test
     void createsAppointmentPreservesSnapshotAndRecordsAudit() {
         Instant start = Instant.parse("2027-01-11T03:00:00Z");
+        assertThatThrownBy(() -> availabilityService.checkAvailability(
+                DOWNTOWN_DEALERSHIP, OIL_CHANGE, Instant.parse("2020-01-01T03:00:00Z")))
+                .isInstanceOf(DomainValidationException.class)
+                .hasMessageContaining("future");
+
         var availability = availabilityService.checkAvailability(DOWNTOWN_DEALERSHIP, OIL_CHANGE, start);
         assertThat(availability.available()).isTrue();
         assertThat(availability.durationMinutes()).isEqualTo(60);
